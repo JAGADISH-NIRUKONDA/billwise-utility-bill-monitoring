@@ -2,6 +2,7 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import mongoose from 'mongoose';
+import { connectDatabase } from './config/db.js';
 
 dotenv.config();
 
@@ -23,20 +24,16 @@ app.get('/api/health', (_req, res) => {
 });
 
 async function start(): Promise<void> {
-  const mongoUri = process.env.MONGODB_URI;
-
-  if (mongoUri) {
-    try {
-      await mongoose.connect(mongoUri);
-      console.log('Connected to MongoDB');
-    } catch (error) {
-      console.warn('MongoDB connection failed, starting server without DB:', error);
-    }
+  try {
+    await connectDatabase();
+    app.listen(port, () => {
+      console.log(`BillWise API listening on http://localhost:${port}`);
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown startup error';
+    console.error(`Server startup aborted: ${message}`);
+    process.exit(1);
   }
-
-  app.listen(port, () => {
-    console.log(`BillWise API listening on http://localhost:${port}`);
-  });
 }
 
 void start();
