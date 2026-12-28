@@ -1,0 +1,20 @@
+{
+  "name": "billwise-utility-bill-monitoring",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BillWise – Smart Utility Bill Monitoring Platform",
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev:web": "npm --workspace=apps/web run dev",
+    "dev:api": "npm --workspace=apps/api run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "build:web": "npm --workspace=apps/web run build",
+    "build:api": "npm --workspace=apps/api run build",
+    "typecheck": "npm --workspace=apps/api run typecheck && npm --workspace=apps/web run typecheck",
+    "typecheck:web": "npm --workspace=apps/web run typecheck",
+    "typecheck:api": "npm --workspace=apps/api run typecheck"
+  }
+}
