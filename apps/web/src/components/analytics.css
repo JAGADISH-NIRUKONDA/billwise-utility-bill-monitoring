@@ -70,6 +70,28 @@
 .an-alert-time { margin-left: auto; color: var(--muted); font-size: 12px; }
 .an-alert-title { display: block; color: var(--ink); font-size: 14px; font-weight: 600; }
 .an-alert-desc { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.an-prefs { padding: 18px 24px 20px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--sub) 55%, transparent); }
+.an-prefs-head h4 { font-size: 15px; font-weight: 650; color: var(--ink); }
+.an-pref-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0 16px; }
+.an-pref-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel);
+}
+.an-pref-label { display: block; color: var(--ink); font-size: 13px; font-weight: 550; }
+.an-pref-hint { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.analytics .an-switch {
+  position: relative; width: 42px; height: 24px; min-height: 24px; padding: 2px;
+  border-radius: 999px; background: var(--line); border-color: transparent; flex-shrink: 0;
+  justify-content: flex-start;
+}
+.analytics .an-switch[aria-checked="true"] { background: #1961e5; }
+.an-switch-thumb {
+  display: block; width: 18px; height: 18px; border-radius: 999px; background: white;
+  transition: transform .15s ease;
+}
+.an-switch[aria-checked="true"] .an-switch-thumb { transform: translateX(18px); }
+.an-prefs-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.an-save-status { display: inline-flex; align-items: center; gap: 6px; color: var(--teal); font-size: 13px; font-weight: 600; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }
@@ -167,6 +189,9 @@
   .an-chart-controls { width: 100%; }
   .an-chart-controls .an-filters { width: 100%; display: grid; grid-template-columns: repeat(3,1fr); }
   .an-chart-body { padding: 8px 14px 14px; }
+  .an-prefs { padding: 16px 14px; }
+  .an-pref-grid { grid-template-columns: 1fr; }
+  .an-alert-item { padding: 14px; }
   .an-filters button { padding-inline: 2px; font-size: 11px; }
   .an-records thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
   .an-records :is(table, tbody) { display: block; }

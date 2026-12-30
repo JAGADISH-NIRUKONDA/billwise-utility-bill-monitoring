@@ -183,7 +183,7 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
           {activeNav === 'Overview' ? (
             <OverviewSection health={health} />
           ) : activeNav === 'Analytics' ? (
-            <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} />
+            <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} userKey={adminEmail} />
           ) : activeNav === 'System Monitoring' ? (
             <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
               <h2 className="text-lg font-semibold text-white">System Monitoring</h2>

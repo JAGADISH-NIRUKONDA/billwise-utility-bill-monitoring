@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, ChevronLeft, ChevronRight,
+  Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
   CircleAlert, Clock, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
 } from 'lucide-react';
 import {
-  intervals, loadAlerts, loadAnalytics, loadComparison, loadRecords, loadSummary, utilities,
+  intervals, loadAlerts, loadAnalytics, loadComparison, loadNotificationPreferences, loadRecords,
+  loadSummary, saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
   type ComparisonData, type ComparisonItem, type ComparisonTrend, type Filter, type Metric,
-  type RecordsPage, type SmartAlert, type Utility,
+  type NotificationPreferences, type RecordsPage, type SmartAlert, type Utility,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -334,7 +335,78 @@ function formatAlertTime(timestamp: string) {
     : alertTimestamp.format(new Date(parsed));
 }
 
-export function SmartAlerts({ result }: { result: Resource<AlertsData> }) {
+const preferenceItems: Array<{ key: keyof NotificationPreferences; label: string; hint: string }> = [
+  { key: 'upcomingBills', label: 'Upcoming bill reminders', hint: 'Notify before bill due dates' },
+  { key: 'overdueBills', label: 'Overdue bill alerts', hint: 'Notify when a payment is past due' },
+  { key: 'abnormalConsumption', label: 'Abnormal consumption alerts', hint: 'Notify on usage spikes or drops' },
+  { key: 'monthlySummary', label: 'Monthly usage summaries', hint: 'Monthly overview of utility usage' },
+];
+
+export function NotificationPreferencesPanel({
+  userKey, initialPreferences, defaultSaved = false,
+}: {
+  userKey?: string;
+  initialPreferences?: NotificationPreferences;
+  defaultSaved?: boolean;
+}) {
+  const [prefs, setPrefs] = useState<NotificationPreferences>(() =>
+    initialPreferences ?? loadNotificationPreferences(userKey));
+  const [saved, setSaved] = useState(defaultSaved);
+
+  useEffect(() => {
+    setPrefs(initialPreferences ?? loadNotificationPreferences(userKey));
+    setSaved(defaultSaved);
+  }, [userKey, initialPreferences, defaultSaved]);
+
+  const toggle = (key: keyof NotificationPreferences) => {
+    setPrefs(prev => ({ ...prev, [key]: !prev[key] }));
+    setSaved(false);
+  };
+
+  const handleSave = () => {
+    saveNotificationPreferences(prefs, userKey);
+    setSaved(true);
+  };
+
+  return <div className="an-prefs" aria-label="Notification preferences">
+    <div className="an-prefs-head">
+      <div>
+        <h4>Notification preferences</h4>
+        <p className="an-section-sub">Choose which alerts and summaries appear in your dashboard</p>
+      </div>
+    </div>
+    <div className="an-pref-grid">
+      {preferenceItems.map(item => (
+        <div key={item.key} className="an-pref-item">
+          <div>
+            <span className="an-pref-label">{item.label}</span>
+            <span className="an-pref-hint">{item.hint}</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={prefs[item.key]}
+            aria-label={item.label}
+            className="an-switch"
+            onClick={() => toggle(item.key)}
+          >
+            <span className="an-switch-thumb" aria-hidden />
+          </button>
+        </div>
+      ))}
+    </div>
+    <div className="an-prefs-foot">
+      <button type="button" className="an-refresh" onClick={handleSave}>Save Preferences</button>
+      {saved && (
+        <span className="an-save-status" role="status">
+          <Check size={15} aria-hidden />Preferences saved
+        </span>
+      )}
+    </div>
+  </div>;
+}
+
+export function SmartAlerts({ result, userKey }: { result: Resource<AlertsData>; userKey?: string }) {
   const alerts = result.data?.alerts ?? [];
   const unreadCount = result.data?.unreadCount;
   return <section className="an-alerts-card" aria-label="Smart alerts">
@@ -375,6 +447,7 @@ export function SmartAlerts({ result }: { result: Resource<AlertsData> }) {
           })}
         </ul>
       )}
+    <NotificationPreferencesPanel userKey={userKey} />
   </section>;
 }
 
@@ -410,7 +483,9 @@ export function Records({ result, page, onPage }: {
   </>;
 }
 
-export default function AnalyticsDashboard({ apiBase, search }: { apiBase: string; search: string }) {
+export default function AnalyticsDashboard({
+  apiBase, search, userKey,
+}: { apiBase: string; search: string; userKey?: string }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [chartUtility, setChartUtility] = useState<Utility>('electricity');
   const [chartInterval, setChartInterval] = useState<ChartInterval>('daily');
@@ -461,7 +536,7 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
-      <SmartAlerts result={alerts} />
+      <SmartAlerts result={alerts} userKey={userKey} />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
           <div className="an-filters" role="group" aria-label="Filter records by utility">
