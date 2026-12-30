@@ -22,24 +22,80 @@ function parseDate(value: unknown) {
   return new Date(value);
 }
 
+function monthWindows(now = new Date()) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+  const currentStart = new Date(Date.UTC(year, month, 1));
+  const tomorrow = new Date(Date.UTC(year, month, day + 1));
+  const previousStart = new Date(Date.UTC(year, month - 1, 1));
+  const previousUntil = new Date(Math.min(Date.UTC(year, month - 1, day + 1), currentStart.getTime()));
+  return {
+    currentStart,
+    periods: [
+      { periodStart: { $gte: currentStart }, periodEnd: { $lt: tomorrow } },
+      { periodStart: { $gte: previousStart }, periodEnd: { $lt: previousUntil } },
+    ],
+  };
+}
+
+router.get('/water/summary', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { currentStart, periods } = monthWindows();
+    const records = await Consumption.find({
+      user, utility: 'water', unit: { $in: [...units.water] }, $or: periods,
+    }).select('periodStart periodEnd quantity unit').sort({ periodStart: 1, periodEnd: -1 }).lean();
+
+    const round = (value: number) => Number(value.toPrecision(15));
+    let current: number | null = null;
+    let previous: number | null = null;
+    let coveredDays = 0;
+    let coveredThrough = '';
+    let highestDay: { date: string; litres: number } | null = null;
+    for (const record of records) {
+      const start = record.periodStart.toISOString().slice(0, 10);
+      const end = record.periodEnd.toISOString().slice(0, 10);
+      const isCurrent = record.periodStart >= currentStart;
+      // Both kL and m³ represent 1,000 litres.
+      const litres = round(Number(record.quantity.toString()) * (record.unit === 'L' ? 1 : 1000));
+      if (!Number.isFinite(litres) || litres < 0 || end < start) continue;
+      if (isCurrent && start === end && (!highestDay || litres > highestDay.litres)) {
+        highestDay = { date: start, litres };
+      }
+      // A daily reading inside a bill can establish a peak without adding to its total.
+      if (start <= coveredThrough) continue;
+      coveredThrough = end;
+      if (isCurrent) {
+        current = round((current ?? 0) + litres);
+        coveredDays += 1 + (Date.parse(end) - Date.parse(start)) / 86400000;
+      } else {
+        previous = round((previous ?? 0) + litres);
+      }
+    }
+
+    const change = current === null || previous === null ? null : current - previous;
+    const average = current === null || !coveredDays ? null : round(current / coveredDays);
+    const toKL = (litres: number | null) => litres === null ? null : round(litres / 1000);
+    res.json({ data: {
+      currentMonthLitres: current, currentMonthKL: toKL(current),
+      previousPeriodLitres: previous, previousPeriodKL: toKL(previous),
+      coveredDays, averageDailyLitres: average, averageDailyKL: toKL(average),
+      highestDay,
+      percentageChange: change === null || !previous ? null : Number((change / previous * 100).toFixed(2)),
+      trend: change === null ? null : change > 0 ? 'increase' : change < 0 ? 'decrease' : 'unchanged',
+    } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/electricity/summary', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
-    const now = new Date();
-    const year = now.getUTCFullYear();
-    const month = now.getUTCMonth();
-    const day = now.getUTCDate();
-    const currentStart = new Date(Date.UTC(year, month, 1));
-    const tomorrow = new Date(Date.UTC(year, month, day + 1));
-    const previousStart = new Date(Date.UTC(year, month - 1, 1));
-    const previousUntil = new Date(Math.min(Date.UTC(year, month - 1, day + 1), currentStart.getTime()));
-
+    const { currentStart, periods } = monthWindows();
     const records = await Consumption.find({
-      user, utility: 'electricity', unit: 'kWh',
-      $or: [
-        { periodStart: { $gte: currentStart }, periodEnd: { $lt: tomorrow } },
-        { periodStart: { $gte: previousStart }, periodEnd: { $lt: previousUntil } },
-      ],
+      user, utility: 'electricity', unit: 'kWh', $or: periods,
     }).select('periodStart periodEnd quantity').sort({ periodStart: 1, periodEnd: -1 }).lean();
 
     const daily = new Map<string, number>();

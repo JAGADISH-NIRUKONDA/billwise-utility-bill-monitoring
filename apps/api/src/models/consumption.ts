@@ -2,7 +2,7 @@ import { model, Schema, Types } from 'mongoose';
 
 export const units = {
   electricity: ['kWh'],
-  water: ['m³', 'L'],
+  water: ['m³', 'L', 'kL'],
   gas: ['m³', 'kWh'],
 } as const;
 
