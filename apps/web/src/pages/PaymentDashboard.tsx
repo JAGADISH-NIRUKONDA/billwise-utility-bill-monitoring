@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PaymentDetailsModal from '../components/PaymentDetailsModal';
 import PaymentMethodIcon from '../components/PaymentMethodIcon';
 import PaymentStatusBadge from '../components/PaymentStatusBadge';
 import {
@@ -400,77 +401,21 @@ export default function PaymentDashboard() {
         </section>
 
         {(detailsLoading || detailsError || selectedPayment) && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
-            <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-slate-100">Payment Details</h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedPayment(null);
-                    setDetailsError(null);
-                  }}
-                  className="rounded-md px-2 py-1 text-sm text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                >
-                  Close
-                </button>
-              </div>
-              {detailsLoading ? (
-                <p className="mt-4 text-sm text-slate-400">Loading details...</p>
-              ) : detailsError ? (
-                <p className="mt-4 text-sm text-rose-400">{detailsError}</p>
-              ) : selectedPayment ? (
-                <dl className="mt-4 space-y-3 text-sm">
-                  <div className="flex justify-between">
-                    <dt className="text-slate-400">Transaction ID</dt>
-                    <dd className="font-mono text-slate-100">{selectedPayment.transactionId}</dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-slate-400">Amount</dt>
-                    <dd className="font-medium text-slate-100">
-                      {formatCurrency(selectedPayment.amount, selectedPayment.currency)}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-slate-400">Method</dt>
-                    <dd className="text-slate-100">
-                      <PaymentMethodIcon
-                        method={selectedPayment.paymentMethod}
-                        label={
-                          methodLabelMap.get(selectedPayment.paymentMethod) ??
-                          selectedPayment.paymentMethod
-                        }
-                      />
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-slate-400">Status</dt>
-                    <dd>
-                      <PaymentStatusBadge status={selectedPayment.status} />
-                    </dd>
-                  </div>
-                  <div className="flex justify-between">
-                    <dt className="text-slate-400">Payment Date</dt>
-                    <dd className="text-slate-100">{formatDate(selectedPayment.paymentDate)}</dd>
-                  </div>
-                  {getBillObject(selectedPayment.billId) && (
-                    <div className="flex justify-between">
-                      <dt className="text-slate-400">Utility</dt>
-                      <dd className="capitalize text-slate-100">
-                        {getBillObject(selectedPayment.billId)?.utilityType ?? '—'}
-                      </dd>
-                    </div>
-                  )}
-                  {selectedPayment.notes && (
-                    <div>
-                      <dt className="text-slate-400">Notes</dt>
-                      <dd className="mt-1 text-slate-200">{selectedPayment.notes}</dd>
-                    </div>
-                  )}
-                </dl>
-              ) : null}
-            </div>
-          </div>
+          <PaymentDetailsModal
+            payment={selectedPayment}
+            loading={detailsLoading}
+            error={detailsError}
+            methodLabel={
+              selectedPayment
+                ? (methodLabelMap.get(selectedPayment.paymentMethod) ??
+                  selectedPayment.paymentMethod)
+                : undefined
+            }
+            onClose={() => {
+              setSelectedPayment(null);
+              setDetailsError(null);
+            }}
+          />
         )}
       </div>
     </main>
