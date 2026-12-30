@@ -1,5 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
+import { AnalyticsSkeleton } from './AnalyticsStates';
+
+const LazyAdvancedAnalyticsPanel = React.lazy(() => import('./AdvancedAnalyticsWidgets'));
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
   CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, ShieldAlert, Sun,
@@ -1372,6 +1375,14 @@ export default function AnalyticsDashboard({
         {utilities.map((utility, index) =>
           <KpiCard key={utility} index={index} utility={utility} result={summaries[utility]} />)}
       </div>
+      <Suspense fallback={<AnalyticsSkeleton label="Loading advanced analytics" />}>
+        <LazyAdvancedAnalyticsPanel
+          apiBase={apiBase}
+          userKey={userKey}
+          comparison={comparison}
+          refreshSignal={refresh}
+        />
+      </Suspense>
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
