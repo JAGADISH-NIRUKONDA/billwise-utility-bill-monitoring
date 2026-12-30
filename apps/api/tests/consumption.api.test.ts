@@ -38,7 +38,64 @@ test('/api/consumption', async t => {
   await t.test('body cannot supply authentication', async () => {
     assert.equal((await post(input)).status, 401);
   });
+  const recordId = new Types.ObjectId();
+  const patch = (body: object, key = recordId.toString()) =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/${key}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  await t.test('PATCH requires authentication', async () => {
+    assert.equal((await patch({ quantity: 1 })).status, 401);
+  });
   signedIn = true;
+  await t.test('PATCH validates partial updates and writes only changed owner records', async t => {
+    const stored = {
+      _id: recordId, user: new Types.ObjectId(id), utility: 'gas', unit: 'm³',
+      quantity: Types.Decimal128.fromString('12.50'), notes: 'Meter',
+      periodStart: new Date('2026-01-01'), periodEnd: new Date('2026-01-31'),
+      updatedAt: new Date('2026-02-01'),
+    };
+    const other = { ...stored, _id: new Types.ObjectId(), user: new Types.ObjectId(input.userId) };
+    t.mock.method(Consumption.collection, 'findOne', async (filter: { _id: Types.ObjectId; user: Types.ObjectId }) =>
+      [stored, other].find(row => row._id.equals(filter._id) && row.user.equals(filter.user)) ?? null);
+    const write = t.mock.method(Consumption.collection, 'updateOne', async () => ({
+      acknowledged: true, matchedCount: 1, modifiedCount: 1,
+    }));
+    assert.equal((await patch({ quantity: 2 }, 'bad')).status, 400);
+    assert.equal((await patch({ quantity: 2 }, other._id.toString())).status, 404);
+    for (const body of [{}, { user: input.userId }, { userId: id }, { utility: 'water' },
+      { quantity: 1, unit: 'L' }, { quantity: -1 }, { quantity: 'NaN' }, { quantity: null },
+      { notes: {} }, { date: '2026-02-30' }, { date: '2026-01-01', periodEnd: '2026-01-03' },
+      { periodStart: '2026-02-01' }, { periodEnd: '2025-12-31' }]) {
+      assert.equal((await patch(body)).status, 400, JSON.stringify(body));
+    }
+    const unchanged = await patch({ quantity: 12.5, notes: ' Meter ', periodStart: '2026-01-01' });
+    assert.equal(unchanged.status, 200);
+    assert.equal((await unchanged.json()).data.updatedAt, stored.updatedAt.toISOString());
+    assert.equal(write.mock.callCount(), 0);
+
+    const response = await patch({ quantity: 0, notes: ' Updated ', periodEnd: '2026-02-02' });
+    assert.equal(response.status, 200);
+    const { data, message } = await response.json();
+    assert.ok(message);
+    assert.equal(data.notes, 'Updated');
+    assert.equal(data.quantity.$numberDecimal, '0');
+    assert.equal(data.periodStart, stored.periodStart.toISOString());
+    assert.equal(data.periodEnd, '2026-02-02T00:00:00.000Z');
+    assert.notEqual(data.updatedAt, stored.updatedAt.toISOString());
+    const [filter, update] = write.mock.calls[0].arguments;
+    assert.deepEqual(filter, { _id: recordId, user: stored.user, updatedAt: stored.updatedAt });
+    assert.ok(update && !Array.isArray(update) && update.$set);
+    assert.equal(update.$set.updatedAt.toISOString(), data.updatedAt);
+
+    const moved = await patch({ date: '2026-03-01' });
+    const movedRecord = (await moved.json()).data;
+    assert.equal(movedRecord.periodStart, '2026-03-01T00:00:00.000Z');
+    assert.equal(movedRecord.periodEnd, movedRecord.periodStart);
+    write.mock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('duplicate'), { code: 11000 });
+    });
+    assert.equal((await patch({ date: '2026-04-01' })).status, 409);
+  });
   await t.test('GET rejects invalid filters, pagination and owner overrides', async () => {
     for (const query of ['page=0', 'limit=101', 'page=1.5', 'limit=0', 'sort=asc', 'utility=internet',
       'startDate=2026-02-30', 'startDate=2026-02-01&endDate=2026-01-31', 'search=a&search=b',
