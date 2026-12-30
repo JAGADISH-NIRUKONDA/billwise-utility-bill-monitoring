@@ -154,13 +154,34 @@ router.get('/analytics/compare', async (req: AuthRequest, res, next) => {
   }
 });
 
-router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: AuthRequest, res, next) => {
+function movingTrend(totals: Map<number, number>, index: number, size: 7 | 30) {
+  function average(end: number) {
+    let sum = 0;
+    for (let i = end - size + 1; i <= end; i++) {
+      const value = totals.get(i);
+      if (value === undefined) return null;
+      sum += value;
+    }
+    return round(sum / size);
+  }
+
+  const movingAverage = average(index);
+  const previous = movingAverage === null ? null : average(index - size);
+  const { percentageChange, trend } = comparison(movingAverage, previous);
+  return {
+    movingAverage, percentageChange,
+    trend: trend === null ? null : trend === 'increased' ? 'increasing' : trend === 'decreased' ? 'decreasing' : 'stable',
+  };
+}
+
+router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
     const interval = String(req.params.interval).toLowerCase();
     const weekly = interval === 'weekly';
     const monthly = interval === 'monthly';
     const yearly = interval === 'yearly';
+    const trends = interval === 'trends';
     const { startDate, endDate, utility } = req.query;
     if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
       throw new AppError('Choose electricity, water or gas.', 400);
@@ -179,9 +200,10 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: Auth
       ({ start, end, baseline } = monthlyRange(req.query.year));
     } else {
       end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
-      const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : 6;
+      const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : trends ? 29 : 6;
       start = startDate === undefined ? new Date(end.getTime() - lookback * day) : parseDate(startDate);
-      baseline = new Date(start.getTime() - (weekly ? 7 : 1) * day);
+      // The first trend point needs two consecutive 30-day windows including itself.
+      baseline = new Date(start.getTime() - (trends ? 59 : weekly ? 7 : 1) * day);
     }
     const days = (end.getTime() - start.getTime()) / day + 1;
     if (days < 1) throw new AppError('Start date must not exceed end date.', 400);
@@ -202,6 +224,16 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: Auth
         continue;
       }
       const { utility, unit, totals } = group;
+      if (trends) {
+        if (!dates.some((_, index) => totals.has(index))) continue;
+        const points = dates.map((date, index) => ({
+          date,
+          sevenDay: movingTrend(totals, index, 7),
+          thirtyDay: movingTrend(totals, index, 30),
+        }));
+        series.push({ utility, unit, points });
+        continue;
+      }
       // Index -1 is only a comparison baseline, never a chart point.
       if (totals.size === 1 && totals.has(-1)) continue;
       type Peak = { date: string; total: number };
