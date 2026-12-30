@@ -154,19 +154,19 @@ router.get('/analytics/compare', async (req: AuthRequest, res, next) => {
   }
 });
 
-function movingTrend(totals: Map<number, number>, index: number, size: 7 | 30) {
-  function average(end: number) {
-    let sum = 0;
-    for (let i = end - size + 1; i <= end; i++) {
-      const value = totals.get(i);
-      if (value === undefined) return null;
-      sum += value;
-    }
-    return round(sum / size);
+function windowAverage(totals: Map<number, number>, end: number, size: 7 | 30) {
+  let sum = 0;
+  for (let i = end - size + 1; i <= end; i++) {
+    const value = totals.get(i);
+    if (value === undefined) return null;
+    sum += value;
   }
+  return round(sum / size);
+}
 
-  const movingAverage = average(index);
-  const previous = movingAverage === null ? null : average(index - size);
+function movingTrend(totals: Map<number, number>, index: number, size: 7 | 30) {
+  const movingAverage = windowAverage(totals, index, size);
+  const previous = movingAverage === null ? null : windowAverage(totals, index - size, size);
   const { percentageChange, trend } = comparison(movingAverage, previous);
   return {
     movingAverage, percentageChange,
@@ -174,7 +174,36 @@ function movingTrend(totals: Map<number, number>, index: number, size: 7 | 30) {
   };
 }
 
-router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends)', async (req: AuthRequest, res, next) => {
+function anomalyThresholds() {
+  const low = Number(process.env.CONSUMPTION_ANOMALY_LOW ?? 20);
+  const medium = Number(process.env.CONSUMPTION_ANOMALY_MEDIUM ?? 40);
+  const high = Number(process.env.CONSUMPTION_ANOMALY_HIGH ?? 70);
+  if (!(0 < low && low < medium && medium < high && Number.isFinite(high))) {
+    throw new AppError('Consumption anomaly thresholds must be positive and ascending.', 500);
+  }
+  return { low, medium, high };
+}
+
+function anomalyPoints(totals: Map<number, number>, dates: string[], thresholds: ReturnType<typeof anomalyThresholds>,
+  filter: string | undefined) {
+  const points = [];
+  for (const [index, date] of dates.entries()) {
+    const actualUsage = totals.get(index);
+    if (actualUsage === undefined) continue;
+    const expectedUsage = windowAverage(totals, index - 1, 7);
+    if (expectedUsage === null || expectedUsage === 0) continue;
+    const percentageDeviation = round(Math.abs(actualUsage - expectedUsage) / expectedUsage * 100);
+    if (!Number.isFinite(percentageDeviation) || percentageDeviation < thresholds.low) continue;
+    const severity = percentageDeviation >= thresholds.high ? 'high'
+      : percentageDeviation >= thresholds.medium ? 'medium' : 'low';
+    if (filter && severity !== filter) continue;
+    points.push({ date, actualUsage, expectedUsage, percentageDeviation, severity,
+      reason: actualUsage > expectedUsage ? 'spike' : 'drop' });
+  }
+  return points;
+}
+
+router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends|anomalies)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
     const interval = String(req.params.interval).toLowerCase();
@@ -182,6 +211,11 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends)', async (re
     const monthly = interval === 'monthly';
     const yearly = interval === 'yearly';
     const trends = interval === 'trends';
+    const thresholds = interval === 'anomalies' ? anomalyThresholds() : null;
+    const severity = thresholds ? req.query.severity : undefined;
+    if (severity !== undefined && (typeof severity !== 'string' || !Object.hasOwn(thresholds!, severity))) {
+      throw new AppError('Choose low, medium or high severity.', 400);
+    }
     const { startDate, endDate, utility } = req.query;
     if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
       throw new AppError('Choose electricity, water or gas.', 400);
@@ -200,10 +234,10 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends)', async (re
       ({ start, end, baseline } = monthlyRange(req.query.year));
     } else {
       end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
-      const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : trends ? 29 : 6;
+      const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : trends || thresholds ? 29 : 6;
       start = startDate === undefined ? new Date(end.getTime() - lookback * day) : parseDate(startDate);
       // The first trend point needs two consecutive 30-day windows including itself.
-      baseline = new Date(start.getTime() - (trends ? 59 : weekly ? 7 : 1) * day);
+      baseline = new Date(start.getTime() - (trends ? 59 : weekly || thresholds ? 7 : 1) * day);
     }
     const days = (end.getTime() - start.getTime()) / day + 1;
     if (days < 1) throw new AppError('Start date must not exceed end date.', 400);
@@ -224,6 +258,11 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly|trends)', async (re
         continue;
       }
       const { utility, unit, totals } = group;
+      if (thresholds) {
+        const points = anomalyPoints(totals, dates, thresholds, severity);
+        if (points.length) series.push({ utility, unit, points });
+        continue;
+      }
       if (trends) {
         if (!dates.some((_, index) => totals.has(index))) continue;
         const points = dates.map((date, index) => ({

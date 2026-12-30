@@ -95,6 +95,11 @@ test('/api/consumption', async t => {
   await t.test('trends require authentication even with a supplied user ID', async () => {
     assert.equal((await trends('userId=' + input.userId)).status, 401);
   });
+  const anomalies = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/anomalies?${query}`);
+  await t.test('anomalies require authentication', async () => {
+    assert.equal((await anomalies('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
   await t.test('trends reject invalid dates, reversed ranges and unsupported utilities', async () => {
     for (const query of ['startDate=2025-02-29', 'startDate=2024-02-01&endDate=2024-01-01', 'utility=internet']) {
@@ -106,6 +111,63 @@ test('/api/consumption', async t => {
     return { user: new Types.ObjectId(owner), utility: 'gas', unit, periodStart: date, periodEnd: date,
       quantity: Types.Decimal128.fromString(String(value)) };
   };
+  const anomalyRange = 'startDate=2024-01-08&endDate=2024-01-08';
+  await t.test('anomalies validate severity, utility and dates', async () => {
+    for (const query of ['severity=urgent', 'severity=low&severity=high', 'utility=internet',
+      'startDate=2024-01-09&endDate=2024-01-08', 'endDate=2024-02-30']) {
+      assert.equal((await anomalies(query)).status, 400);
+    }
+  });
+  await t.test('anomalies use only the owner’s previous seven days and filter severity', async t => {
+    const rows = Array.from({ length: 7 }, (_, i) => trendReading(i, i + 1));
+    rows.push(trendReading(7, 6), trendReading(0, 900, 'kg', input.userId), trendReading(7, 80, 'kg', input.userId));
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await anomalies(anomalyRange + '&utility=gas&severity=medium&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas',
+      periodStart: { $gte: new Date('2024-01-01'), $lt: new Date('2024-01-09') },
+    });
+    assert.deepEqual((await response.json()).data.series, [{ utility: 'gas', unit: 'kg', points: [{
+      date: '2024-01-08', actualUsage: 6, expectedUsage: 4, percentageDeviation: 50, severity: 'medium', reason: 'spike',
+    }] }]);
+    assert.deepEqual((await (await anomalies(anomalyRange + '&severity=high')).json()).data.series, []);
+  });
+  await t.test('anomalies apply inclusive configurable thresholds to spikes and drops', async t => {
+    const rows = Array.from({ length: 8 }, (_, i) => trendReading(i, 100));
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    for (const [actual, severity] of [[119.999, undefined], [120, 'low'], [60.001, 'low'],
+      [60, 'medium'], [169.999, 'medium'], [170, 'high'], [0, 'high']] as const) {
+      rows[7] = trendReading(7, actual);
+      const point = (await (await anomalies(anomalyRange)).json()).data.series[0]?.points[0];
+      assert.equal(point?.severity, severity, String(actual));
+      if (severity) assert.equal(point.reason, actual > 100 ? 'spike' : 'drop');
+    }
+    const original = process.env.CONSUMPTION_ANOMALY_LOW;
+    t.after(() => {
+      if (original === undefined) delete process.env.CONSUMPTION_ANOMALY_LOW;
+      else process.env.CONSUMPTION_ANOMALY_LOW = original;
+    });
+    process.env.CONSUMPTION_ANOMALY_LOW = '10';
+    rows[7] = trendReading(7, 110);
+    assert.equal((await (await anomalies(anomalyRange)).json()).data.series[0].points[0].severity, 'low');
+  });
+  await t.test('anomalies skip gaps, multi-day bills, zero baselines and missing readings across units', async t => {
+    const rows = Array.from({ length: 7 }, (_, i) => trendReading(i, 0, 'm³'));
+    rows.push(trendReading(7, 100, 'm³'), trendReading(7, 50),
+      { ...trendReading(0, 7), periodEnd: new Date('2024-01-07') });
+    for (const i of [0, 1, 2, 4, 5, 6]) rows.push(trendReading(i, 10));
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    assert.deepEqual((await (await anomalies(anomalyRange)).json()).data.series, []);
+    rows.push(trendReading(3, 0));
+    const { series } = (await (await anomalies(anomalyRange)).json()).data;
+    assert.equal(series.length, 1);
+    assert.equal(series[0].unit, 'kg');
+    assert.equal(series[0].points[0].severity, 'high');
+    assert.deepEqual((await (await anomalies('startDate=2024-01-09&endDate=2024-01-09')).json()).data.series, []);
+  });
   await t.test('trends isolate owners and compare consecutive complete windows across leap day', async t => {
     const rows = Array.from({ length: 61 }, (_, i) => trendReading(i, i < 30 ? 2 : i === 60 ? 11 : 4));
     rows.push(trendReading(59, 100, 'kg', input.userId));
