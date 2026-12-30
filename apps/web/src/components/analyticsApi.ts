@@ -11,6 +11,18 @@ export type ChartSeries = { utility: Utility; unit: string; points: ChartPoint[]
 export type AnalyticsChart = {
   interval: ChartInterval; startDate: string; endDate: string; series: ChartSeries[];
 };
+export type ComparisonPeriod = { period: 'current' | 'baseline'; startDate: string; endDate: string; days: number };
+export type ComparisonTrend = 'increase' | 'decrease' | 'unchanged';
+export type ComparisonItem = {
+  utility: Utility;
+  unit: string;
+  currentTotal: number | null;
+  previousTotal: number | null;
+  absoluteDifference: number | null;
+  percentageChange: number | null;
+  trend: ComparisonTrend | null;
+};
+export type ComparisonData = { periods: ComparisonPeriod[]; items: ComparisonItem[] };
 type Change = { percentageChange: number | null; trend: 'increase' | 'decrease' | 'unchanged' | null };
 export type Metric = Change & { unit: string; total: number | null; average: number | null };
 type GasUsage = Change & { currentMonth: number | null; averageDaily: number | null };
@@ -108,6 +120,40 @@ export async function loadAnalytics(
   }));
 
   return { interval, startDate: data.startDate, endDate: data.endDate, series };
+}
+
+type RawComparisonSeries = {
+  utility: Utility;
+  unit: string;
+  points: Array<{ period: 'current' | 'baseline'; total: number | null }>;
+  absoluteDifference: number | null;
+  percentageChange: number | null;
+  trend: 'increased' | 'decreased' | 'unchanged' | null;
+};
+
+export async function loadComparison(base: string, signal: AbortSignal): Promise<ComparisonData> {
+  const { data } = await request<{ data: { periods: ComparisonPeriod[]; series: RawComparisonSeries[] } }>(
+    base, '/analytics/compare', signal,
+  );
+  const items: ComparisonItem[] = data.series.map(item => {
+    const current = item.points.find(p => p.period === 'current');
+    const previous = item.points.find(p => p.period === 'baseline');
+    const trend: ComparisonTrend | null = item.trend === 'increased'
+      ? 'increase'
+      : item.trend === 'decreased'
+        ? 'decrease'
+        : item.trend;
+    return {
+      utility: item.utility,
+      unit: item.unit,
+      currentTotal: current?.total ?? null,
+      previousTotal: previous?.total ?? null,
+      absoluteDifference: item.absoluteDifference,
+      percentageChange: item.percentageChange,
+      trend,
+    };
+  });
+  return { periods: data.periods, items };
 }
 
 export function loadRecords(base: string, filter: Filter, search: string, page: number, signal: AbortSignal) {

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConsumptionChart, KpiCard, Records } from '../src/components/AnalyticsDashboard';
-import { loadAnalytics, loadRecords, loadSummary, type AnalyticsChart, type RecordsPage } from '../src/components/analyticsApi';
+import { ConsumptionChart, KpiCard, Records, UtilityComparison } from '../src/components/AnalyticsDashboard';
+import {
+  loadAnalytics, loadComparison, loadRecords, loadSummary,
+  type AnalyticsChart, type ComparisonData, type RecordsPage,
+} from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
 const signal = new AbortController().signal;
@@ -163,4 +166,75 @@ test('consumption chart renders filter controls, hover tooltip units and empty/l
     <ConsumptionChart result={{ error: 'offline' }} utility="electricity" interval="weekly" onUtility={() => {}} onInterval={() => {}} />,
   );
   assert.match(errorHtml, /Chart unavailable/);
+});
+
+test('utility comparison loads compare endpoint and renders increase, decrease, zero baseline and missing states', async t => {
+  const payload = {
+    periods: [
+      { period: 'current', startDate: '2026-03-01', endDate: '2026-03-15', days: 15 },
+      { period: 'baseline', startDate: '2026-02-01', endDate: '2026-02-15', days: 15 },
+    ],
+    series: [
+      {
+        utility: 'electricity', unit: 'kWh',
+        points: [
+          { period: 'current', total: 150, coveredDays: 15, averageDaily: 10 },
+          { period: 'baseline', total: 100, coveredDays: 15, averageDaily: 6.67 },
+        ],
+        absoluteDifference: 50, percentageChange: 50, trend: 'increased',
+      },
+      {
+        utility: 'water', unit: 'L',
+        points: [
+          { period: 'current', total: 800, coveredDays: 15, averageDaily: 53.33 },
+          { period: 'baseline', total: 1000, coveredDays: 15, averageDaily: 66.67 },
+        ],
+        absoluteDifference: 200, percentageChange: -20, trend: 'decreased',
+      },
+      {
+        utility: 'gas', unit: 'kg',
+        points: [
+          { period: 'current', total: 12, coveredDays: 10, averageDaily: 1.2 },
+          { period: 'baseline', total: 0, coveredDays: 5, averageDaily: 0 },
+        ],
+        absoluteDifference: 12, percentageChange: null, trend: 'increased',
+      },
+    ],
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: payload }));
+  const comparison = await loadComparison(base, signal);
+  assert.equal(requests.mock.calls[0].arguments[0], base + 'api/consumption/analytics/compare');
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+
+  const html = renderToStaticMarkup(<UtilityComparison result={{ data: comparison }} />);
+  assert.match(html, /Electricity/);
+  assert.match(html, /150/);
+  assert.match(html, /kWh/);
+  assert.match(html, /50%/);
+  assert.match(html, /class="increase"/);
+
+  assert.match(html, /Water/);
+  assert.match(html, /800/);
+  assert.match(html, /20%/);
+  assert.match(html, /class="decrease"/);
+
+  assert.match(html, /Gas/);
+  assert.match(html, /12/);
+  assert.match(html, /from 0 kg/);
+  assert.doesNotMatch(html, /Infinity|NaN/);
+
+  const partialData: ComparisonData = {
+    periods: payload.periods as ComparisonData['periods'],
+    items: [
+      { utility: 'electricity', unit: 'kWh', currentTotal: null, previousTotal: 90, absoluteDifference: null, percentageChange: null, trend: null },
+      { utility: 'water', unit: 'L', currentTotal: 300, previousTotal: null, absoluteDifference: null, percentageChange: null, trend: null },
+    ],
+  };
+  const missingHtml = renderToStaticMarkup(<UtilityComparison result={{ data: partialData }} />);
+  assert.match(missingHtml, /No current-month readings/);
+  assert.match(missingHtml, /No previous-month data/);
+  assert.match(missingHtml, /No comparison data/);
+
+  assert.match(renderToStaticMarkup(<UtilityComparison result={{}} />), /Loading usage/);
+  assert.match(renderToStaticMarkup(<UtilityComparison result={{ error: 'offline' }} />), /Comparison unavailable/);
 });
