@@ -136,6 +136,30 @@
 .an-eff-badge.eff-increased { color: var(--gas); background: color-mix(in srgb, var(--gas) 14%, transparent); }
 .analytics.an-light .an-eff-badge.eff-improved { color: #15803d; }
 .an-eff-detail { color: var(--ink); font-size: 13px; font-weight: 600; }
+.an-goal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.analytics .an-goal-btn { min-height: 30px; padding: 5px 10px; font-size: 12px; }
+.an-goal-values { margin-top: 12px; color: var(--muted); font-size: 14px; }
+.an-goal-values strong { color: var(--ink); font-size: 20px; font-weight: 700; }
+.an-goal-track {
+  height: 9px; width: 100%; border-radius: 999px; background: var(--line);
+  overflow: hidden; margin-top: 12px;
+}
+.an-goal-fill { display: block; height: 100%; border-radius: 999px; transition: width .25s ease; }
+.goal-within { color: #34d399; background: color-mix(in srgb, #34d399 14%, transparent); }
+.analytics.an-light .goal-within { color: #15803d; }
+.an-goal-fill.goal-within { background: #34d399; }
+.goal-near { color: #fbbf24; background: color-mix(in srgb, #fbbf24 16%, transparent); }
+.analytics.an-light .goal-near { color: #b45309; }
+.an-goal-fill.goal-near { background: #fbbf24; }
+.goal-exceeded { color: #fb7185; background: color-mix(in srgb, #fb7185 16%, transparent); }
+.analytics.an-light .goal-exceeded { color: #be123c; }
+.an-goal-fill.goal-exceeded { background: #fb7185; }
+.an-goal-empty { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.an-goal-form { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.an-goal-form .an-date-field { justify-content: space-between; width: 100%; }
+.an-goal-form input { width: 130px; }
+.an-goal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.an-goal-error { color: #fb7185; font-size: 12px; font-weight: 550; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }

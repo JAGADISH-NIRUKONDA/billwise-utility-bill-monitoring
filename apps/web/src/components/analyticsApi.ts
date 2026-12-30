@@ -89,6 +89,7 @@ export type PeakUsageData = {
   endDate: string;
   items: PeakUsageItem[];
 };
+export type ConsumptionGoalsMap = Partial<Record<Utility, number>>;
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -329,6 +330,49 @@ export function saveNotificationPreferences(
     // Ignore storage unavailability in restricted browser contexts.
   }
   return { ...prefs };
+}
+
+export function consumptionGoalsKey(userKey?: string) {
+  const scope = userKey?.trim().toLowerCase() || 'default';
+  return `billwise-consumption-goals:${scope}`;
+}
+
+export function loadConsumptionGoals(userKey?: string): ConsumptionGoalsMap {
+  try {
+    const raw = typeof localStorage !== 'undefined'
+      ? localStorage.getItem(consumptionGoalsKey(userKey))
+      : null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const goals: ConsumptionGoalsMap = {};
+    for (const utility of utilities) {
+      const value = parsed[utility];
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        goals[utility] = value;
+      }
+    }
+    return goals;
+  } catch {
+    return {};
+  }
+}
+
+export function saveConsumptionGoals(goals: ConsumptionGoalsMap, userKey?: string): ConsumptionGoalsMap {
+  const clean: ConsumptionGoalsMap = {};
+  for (const utility of utilities) {
+    const value = goals[utility];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      clean[utility] = value;
+    }
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(consumptionGoalsKey(userKey), JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage unavailability in restricted browser contexts.
+  }
+  return clean;
 }
 
 export function readingQuantity(quantity: Reading['quantity']): number {

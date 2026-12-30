@@ -3,19 +3,20 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AnalyticsDashboard, {
-  ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, getEfficiencyState, KpiCard,
-  NotificationPreferencesPanel, PeakUsage, Records, SmartAlerts, UsageEfficiency, UtilityComparison,
-  WaterHistory,
+  ConsumptionChart, ConsumptionGoals, CsvImportBanner, ElectricityHistory, GasHistory,
+  getEfficiencyState, getGoalProgress, KpiCard, NotificationPreferencesPanel, PeakUsage, Records,
+  SmartAlerts, UsageEfficiency, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
-  buildConsumptionCsv, consumptionExportFilename, defaultNotificationPreferences, escapeCsvCell,
-  exportConsumptionCsv, importConsumptionCsv, loadAlerts, loadAnalytics, loadComparison,
-  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
-  loadSummary, loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv,
+  buildConsumptionCsv, consumptionExportFilename, consumptionGoalsKey,
+  defaultNotificationPreferences, escapeCsvCell, exportConsumptionCsv, importConsumptionCsv,
+  loadAlerts, loadAnalytics, loadComparison, loadConsumptionGoals, loadElectricityHistory,
+  loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords, loadSummary,
+  loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv, saveConsumptionGoals,
   saveNotificationPreferences,
-  type AlertsData, type AnalyticsChart, type ComparisonData, type CsvImportResult,
-  type ElectricityHistoryData, type NotificationPreferences, type PeakUsageData, type RecordsPage,
-  type UtilityHistoryData,
+  type AlertsData, type AnalyticsChart, type ComparisonData, type ConsumptionGoalsMap,
+  type CsvImportResult, type ElectricityHistoryData, type NotificationPreferences,
+  type PeakUsageData, type RecordsPage, type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -838,4 +839,60 @@ test('usage efficiency indicators render improved, stable, increased, zero-basel
   assert.match(missingHtml, /No comparison data/);
   assert.match(renderToStaticMarkup(<UsageEfficiency result={{}} />), /Loading usage/);
   assert.match(renderToStaticMarkup(<UsageEfficiency result={{ error: 'offline' }} />), /Efficiency indicators unavailable/);
+});
+
+test('consumption goal tracking validates positive goals, persists per user and renders progress status', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return store.size; },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => { store.delete(key); },
+    setItem: (key: string, value: string) => { store.set(key, value); },
+  };
+  try {
+    const saved = saveConsumptionGoals({ electricity: 200, water: -5, gas: 0 }, 'User@BillWise.test');
+    assert.deepEqual(saved, { electricity: 200 });
+    assert.equal(store.has(consumptionGoalsKey('user@billwise.test')), true);
+    assert.deepEqual(loadConsumptionGoals('user@billwise.test'), { electricity: 200 });
+    assert.deepEqual(loadConsumptionGoals('other@billwise.test'), {});
+
+    assert.equal(getGoalProgress(100, 200).status, 'within');
+    assert.equal(getGoalProgress(170, 200).status, 'near');
+    assert.equal(getGoalProgress(240, 200).status, 'exceeded');
+    assert.equal(getGoalProgress(100, 0).status, null);
+
+    const summaries = {
+      electricity: { data: [{ unit: 'kWh', total: 100, average: 5, percentageChange: 0, trend: 'unchanged' as const }] },
+      water: { data: [{ unit: 'L', total: 900, average: 30, percentageChange: 0, trend: 'unchanged' as const }] },
+      gas: { data: [{ unit: 'kg', total: 24, average: 2, percentageChange: 10, trend: 'increase' as const }] },
+    };
+    const goals: ConsumptionGoalsMap = { electricity: 200, water: 1000, gas: 20 };
+    const html = renderToStaticMarkup(
+      <ConsumptionGoals summaries={summaries} userKey="user@billwise.test" initialGoals={goals} />,
+    );
+    assert.match(html, /local-only persistence/);
+    assert.match(html, /Within Limit/);
+    assert.match(html, /Near Limit/);
+    assert.match(html, /Exceeded/);
+    assert.match(html, /role="progressbar"/);
+    assert.match(html, /width:50%/);
+    assert.match(html, /width:90%/);
+    assert.match(html, /width:100%/);
+
+    const editHtml = renderToStaticMarkup(
+      <ConsumptionGoals summaries={summaries} userKey="user@billwise.test" initialGoals={goals} defaultEditing="electricity" />,
+    );
+    assert.match(editHtml, /Monthly limit \(kWh\)/);
+    assert.match(editHtml, /Save/);
+    assert.match(editHtml, /Cancel/);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });
