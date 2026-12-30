@@ -1,6 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import { AnalyticsSkeleton } from './AnalyticsStates';
+import { SmartInsightsSection } from './SmartInsightsSection';
 
 const LazyAdvancedAnalyticsPanel = React.lazy(() => import('./AdvancedAnalyticsWidgets'));
 import {
@@ -815,7 +816,7 @@ export function SmartAlerts({
     }
   };
 
-  return <section className="an-alerts-card" aria-label="Smart alerts">
+  return <section className="an-alerts-card" id="an-alerts-section" aria-label="Smart alerts">
     <div className="an-head">
       <div>
         <h3><Bell size={18} aria-hidden />Smart alerts</h3>
@@ -1206,8 +1207,8 @@ export function CsvImportBanner({
 }
 
 export default function AnalyticsDashboard({
-  apiBase, search, userKey,
-}: { apiBase: string; search: string; userKey?: string }) {
+  apiBase, search, userKey, onNavigateTab,
+}: { apiBase: string; search: string; userKey?: string; onNavigateTab?: (tab: 'Notifications' | 'Reminders') => void }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [anomalyFilter, setAnomalyFilter] = useState<Filter>('all');
   const [chartUtility, setChartUtility] = useState<Utility>('electricity');
@@ -1383,6 +1384,13 @@ export default function AnalyticsDashboard({
           refreshSignal={refresh}
         />
       </Suspense>
+      <SmartInsightsSection
+        apiBase={apiBase}
+        userKey={userKey}
+        refreshSignal={refresh}
+        onDashboardRefresh={() => setRefresh(n => n + 1)}
+        onNavigateTab={onNavigateTab}
+      />
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
@@ -1429,7 +1437,7 @@ export default function AnalyticsDashboard({
         invalidRange={gasRangeInvalid}
         peakDates={peakDates}
       />
-      <section className="an-records" aria-label="Recent records">
+      <section className="an-records" id="an-records-section" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
           <div className="an-records-controls">
             <div className="an-filters" role="group" aria-label="Filter records by utility">

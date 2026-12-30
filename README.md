@@ -66,3 +66,11 @@ npm run typecheck
 # Build both apps
 npm run build
 ```
+
+## Analytics & Smart Alerts Integration
+
+- `GET /api/analytics/overview` — Returns unified electricity, water, and gas consumption analytics, tariff-based estimated/projected monthly expenses (or `tariffAvailable: false` when account tariff metadata is absent), active budget/goal threshold status, savings opportunities, weekly/monthly summaries, utility health indicators, and an integrated alerts/reminders/forecast timeline.
+- `GET /api/analytics/reports?period=weekly|monthly` — Returns structured weekly or monthly utility consumption reports and savings opportunities.
+- `POST /api/analytics/sync-alerts` — Executes the idempotent cross-module integration workflow: anomaly detection to alert priority management and notification center, forecast preventive alerts, goal/budget threshold alerts, and 1/3/5/7-day upcoming bill reminders.
+- `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/bulk` — Authenticated In-App Notification Center APIs.
+- `GET /api/reminders`, `POST /api/reminders`, `POST /api/reminders/run-due` — Authenticated Reminder Scheduling Engine APIs.
