@@ -5,10 +5,12 @@ import { NotificationBell } from './NotificationBell';
 import { NotificationCenter } from './NotificationCenter';
 import { ReminderManagement } from './ReminderManagement';
 import { UtilityBudgetOptimizationDashboard } from './UtilityBudgetOptimizationDashboard';
+import { CarbonSustainabilityDashboard } from './CarbonSustainabilityDashboard';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './advancedAnalytics.css';
 import './budgetOptimization.css';
+import './carbonSustainability.css';
 import './smartInsights.css';
 import './notifications.css';
 import './reminders.css';
@@ -17,6 +19,7 @@ const NAV_ITEMS = [
   'Overview',
   'Analytics',
   'Budgets',
+  'Carbon & Sustainability',
   'Notifications',
   'Reminders',
   'User Management',
@@ -196,6 +199,8 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             />
           ) : activeNav === 'Budgets' ? (
             <UtilityBudgetOptimizationDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Carbon & Sustainability' ? (
+            <CarbonSustainabilityDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Notifications' ? (
             <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Reminders' ? (

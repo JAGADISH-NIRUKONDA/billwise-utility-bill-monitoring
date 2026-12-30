@@ -9,6 +9,7 @@ import alertsRouter from './routes/alerts.routes.js';
 import notificationsRouter from './routes/notifications.routes.js';
 import remindersRouter from './routes/reminders.routes.js';
 import analyticsIntegrationRouter from './routes/analyticsIntegration.routes.js';
+import carbonRouter from './routes/carbon.routes.js';
 import expenseSummaryRouter from './routes/expenseSummary.routes.js';
 import paymentRouter from './routes/payment.routes.js';
 import electricityAccountsRouter from './routes/electricityAccounts.routes.js';
@@ -45,6 +46,7 @@ async function start(): Promise<void> {
     app.use('/api/notifications', notificationsRouter);
     app.use('/api/reminders', remindersRouter);
     app.use('/api/analytics', analyticsIntegrationRouter);
+    app.use('/api/carbon', carbonRouter);
     app.use('/api/utility-accounts/electricity', electricityAccountsRouter);
     app.use('/api/utility-accounts/water', waterAccountsRouter);
     app.use('/api/utility-accounts/gas', gasAccountsRouter);
