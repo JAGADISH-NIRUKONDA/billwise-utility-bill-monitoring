@@ -7,6 +7,7 @@ import { ReminderManagement } from './ReminderManagement';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './advancedAnalytics.css';
+import './smartInsights.css';
 import './notifications.css';
 import './reminders.css';
 
@@ -184,7 +185,12 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
           {activeNav === 'Overview' ? (
             <OverviewSection health={health} />
           ) : activeNav === 'Analytics' ? (
-            <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} userKey={adminEmail} />
+            <AnalyticsDashboard
+              apiBase={import.meta.env.DEV ? '' : API_BASE_URL}
+              search={searchQuery}
+              userKey={adminEmail}
+              onNavigateTab={setActiveNav}
+            />
           ) : activeNav === 'Notifications' ? (
             <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Reminders' ? (
