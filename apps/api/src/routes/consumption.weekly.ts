@@ -5,17 +5,17 @@ export type AnalyticsGroup = {
   bills: Map<number, { span: number; value: number }[]>;
 };
 
-const round = (value: number) => Number(value.toPrecision(15));
+export const round = (value: number) => Number(value.toPrecision(15));
 
-// Select only whole, non-overlapping records within the requested weekdays.
-function coverage(group: AnalyticsGroup, monday: number, weekdays: number[]) {
+// Select only whole, non-overlapping records within the requested day offsets.
+export function coverage(group: AnalyticsGroup, start: number, offsets: number[]) {
   const covered: number[] = [];
   let sum = 0;
-  for (const day of weekdays) {
+  for (const day of offsets) {
     if (covered.includes(day)) continue;
-    const index = monday + day;
+    const index = start + day;
     const bill = group.bills.get(index)?.find(({ span }) =>
-      weekdays.filter(d => d >= day && d < day + span).length === span);
+      offsets.filter(d => d >= day && d < day + span).length === span);
     const value = bill?.value ?? group.totals.get(index);
     if (value === undefined) continue;
     sum += value;
