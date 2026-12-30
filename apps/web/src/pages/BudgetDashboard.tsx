@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import BudgetCardMenu from '../components/BudgetCardMenu';
 import BudgetProgressBar from '../components/BudgetProgressBar';
+import DeleteBudgetModal from '../components/DeleteBudgetModal';
 import {
   createBudget,
   deleteBudget,
@@ -102,6 +103,9 @@ export default function BudgetDashboard() {
   const [form, setForm] = useState<BudgetFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [budgetToDelete, setBudgetToDelete] = useState<BudgetRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -288,15 +292,22 @@ export default function BudgetDashboard() {
     }
   }
 
-  async function handleDelete(budget: BudgetRecord): Promise<void> {
-    if (!window.confirm(`Delete budget "${budget.name}"? This action cannot be undone.`)) {
-      return;
-    }
+  function handleDelete(budget: BudgetRecord): void {
+    setBudgetToDelete(budget);
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (!budgetToDelete) return;
+    setDeleting(true);
     try {
-      await deleteBudget(budget._id);
+      await deleteBudget(budgetToDelete._id);
+      setBudgetToDelete(null);
       setRefreshTick((t) => t + 1);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to delete budget.');
+      setBudgetToDelete(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -688,6 +699,14 @@ export default function BudgetDashboard() {
               </div>
             </form>
           </div>
+        )}
+        {budgetToDelete && (
+          <DeleteBudgetModal
+            budgetName={budgetToDelete.name}
+            deleting={deleting}
+            onCancel={() => setBudgetToDelete(null)}
+            onConfirm={() => void handleConfirmDelete()}
+          />
         )}
       </div>
     </main>
