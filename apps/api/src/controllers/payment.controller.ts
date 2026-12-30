@@ -633,3 +633,25 @@ export async function updatePaymentStatus(req: Request, res: Response): Promise<
     });
   }
 }
+
+const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
+  card: 'Card',
+  bank_transfer: 'Bank Transfer',
+  upi: 'UPI',
+  cash: 'Cash',
+  wallet: 'Wallet',
+  other: 'Other',
+};
+
+export function getSupportedPaymentMethods(_req: Request, res: Response): void {
+  const methods = PAYMENT_METHODS.map((value) => ({
+    value,
+    label: PAYMENT_METHOD_LABELS[value],
+  }));
+
+  res.status(200).json({
+    success: true,
+    message: 'Supported payment methods retrieved successfully',
+    data: methods,
+  });
+}
