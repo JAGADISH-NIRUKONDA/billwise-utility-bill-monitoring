@@ -426,3 +426,69 @@ export async function getPaymentHistory(req: Request, res: Response): Promise<vo
     });
   }
 }
+
+export async function getPaymentDetails(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid payment ID.',
+      });
+      return;
+    }
+
+    const rawUserId = req.query.userId ?? req.query.user;
+    let userId: mongoose.Types.ObjectId | undefined;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'userId query parameter must be a valid ObjectId.',
+        });
+        return;
+      }
+      userId = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const payment = await Payment.findById(id)
+      .populate('billId', 'billNumber title utilityType amount currency dueDate status paidDate')
+      .lean();
+
+    if (!payment) {
+      res.status(404).json({
+        success: false,
+        message: 'Payment not found.',
+      });
+      return;
+    }
+
+    if (userId && !payment.userId.equals(userId)) {
+      res.status(403).json({
+        success: false,
+        message: 'You are not authorized to access this payment.',
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Payment details retrieved successfully',
+      data: payment,
+    });
+  } catch (error) {
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error fetching payment details:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
