@@ -2,7 +2,8 @@ import { Router, type Request } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { validateBody } from '../middleware/validateRequest.js';
-import { Alert, ALERT_CATEGORIES, ALERT_PRIORITIES } from '../models/alert.model.js';
+import { ALERT_CATEGORIES, ALERT_PRIORITIES } from '../models/alert.model.js';
+import { createAlert, isDuplicateAlert } from '../services/alert.service.js';
 import { Bill } from '../models/bill.model.js';
 import { Consumption } from '../models/consumption.js';
 
@@ -56,18 +57,10 @@ router.post('/',
         throw new AppError('Consumption record not found.', 404);
       }
 
-      const identity = { userId, title: title.trim(), message: message.trim(), category, priority,
-        billId: billId ?? null, consumptionId: consumptionId ?? null };
-      const now = new Date();
-      // Keep expired history. The unique index arbitrates simultaneous inserts.
-      await Alert.updateOne(
-        { ...identity, supersededAt: null, expiresAt: { $lte: now } },
-        { $set: { supersededAt: now } }, { timestamps: false }
-      );
-      const alert = await Alert.create({ ...identity, billId, consumptionId, expiresAt });
+      const alert = await createAlert({ userId, title, message, category, priority, billId, consumptionId, expiresAt });
       res.status(201).json({ success: true, data: alert });
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 11000) {
+      if (isDuplicateAlert(error)) {
         return next(new AppError('An identical active alert already exists.', 409));
       }
       if (error instanceof mongoose.Error.ValidationError) {
