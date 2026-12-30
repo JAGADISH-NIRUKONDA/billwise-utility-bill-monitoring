@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import BudgetCardMenu from '../components/BudgetCardMenu';
+import BudgetDetailsModal from '../components/BudgetDetailsModal';
 import BudgetProgressBar from '../components/BudgetProgressBar';
 import DeleteBudgetModal from '../components/DeleteBudgetModal';
 import {
@@ -106,6 +107,8 @@ export default function BudgetDashboard() {
 
   const [budgetToDelete, setBudgetToDelete] = useState<BudgetRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const [selectedBudget, setSelectedBudget] = useState<BudgetRecord | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -498,7 +501,7 @@ export default function BudgetDashboard() {
                         </span>
                         <BudgetCardMenu
                           budgetName={budget.name}
-                          onView={() => openEditModal(budget)}
+                          onView={() => setSelectedBudget(budget)}
                           onEdit={() => openEditModal(budget)}
                           onDelete={() => void handleDelete(budget)}
                         />
@@ -700,6 +703,14 @@ export default function BudgetDashboard() {
             </form>
           </div>
         )}
+        {selectedBudget && (
+          <BudgetDetailsModal
+            budget={selectedBudget}
+            utilization={utilizationMap[selectedBudget._id]}
+            onClose={() => setSelectedBudget(null)}
+          />
+        )}
+
         {budgetToDelete && (
           <DeleteBudgetModal
             budgetName={budgetToDelete.name}
