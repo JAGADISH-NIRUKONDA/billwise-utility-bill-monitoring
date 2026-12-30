@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { connectDatabase } from './config/db.js';
 import { validateEnv } from './config/env.js';
+import budgetRoutes from './routes/budget.routes.js';
 
 const app = express();
 app.use(express.json());
@@ -21,6 +22,8 @@ async function start(): Promise<void> {
         timestamp: new Date().toISOString(),
       });
     });
+
+    app.use('/api/budgets', budgetRoutes);
 
     await connectDatabase(env.mongoUri);
     app.listen(env.port, () => {
