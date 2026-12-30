@@ -8,6 +8,7 @@ import {
   type PaymentMethod,
   type PaymentStatus,
 } from '../models/payment.model.js';
+import { UTILITY_TYPES, type UtilityType } from '../models/utilityAccount.model.js';
 
 interface RecordPaymentBody {
   userId?: unknown;
@@ -236,6 +237,189 @@ export async function recordPayment(req: Request, res: Response): Promise<void> 
     }
 
     console.error('Error recording payment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
+
+export async function getPaymentHistory(req: Request, res: Response): Promise<void> {
+  try {
+    const errors: string[] = [];
+    const filter: Record<string, unknown> = {};
+
+    const rawUserId = req.query.userId ?? req.query.user;
+    let userId: mongoose.Types.ObjectId | undefined;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        errors.push('userId query parameter must be a valid ObjectId.');
+      } else {
+        userId = new mongoose.Types.ObjectId(rawUserId);
+        filter.userId = userId;
+      }
+    }
+
+    let page = 1;
+    if (req.query.page !== undefined) {
+      const parsedPage = Number(req.query.page);
+      if (!Number.isInteger(parsedPage) || parsedPage < 1) {
+        errors.push('page must be a positive integer.');
+      } else {
+        page = parsedPage;
+      }
+    }
+
+    let limit = 10;
+    if (req.query.limit !== undefined) {
+      const parsedLimit = Number(req.query.limit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+        errors.push('limit must be an integer between 1 and 100.');
+      } else {
+        limit = parsedLimit;
+      }
+    }
+
+    if (req.query.status !== undefined) {
+      if (typeof req.query.status !== 'string') {
+        errors.push(`status must be one of: ${PAYMENT_STATUSES.join(', ')}.`);
+      } else {
+        const status = req.query.status.trim().toLowerCase();
+        if (!PAYMENT_STATUSES.includes(status as PaymentStatus)) {
+          errors.push(`status must be one of: ${PAYMENT_STATUSES.join(', ')}.`);
+        } else {
+          filter.status = status;
+        }
+      }
+    }
+
+    if (req.query.paymentMethod !== undefined) {
+      if (typeof req.query.paymentMethod !== 'string') {
+        errors.push(`paymentMethod must be one of: ${PAYMENT_METHODS.join(', ')}.`);
+      } else {
+        const method = req.query.paymentMethod.trim().toLowerCase();
+        if (!PAYMENT_METHODS.includes(method as PaymentMethod)) {
+          errors.push(`paymentMethod must be one of: ${PAYMENT_METHODS.join(', ')}.`);
+        } else {
+          filter.paymentMethod = method;
+        }
+      }
+    }
+
+    let startDate: Date | null = null;
+    if (req.query.startDate !== undefined) {
+      startDate = parseDate(req.query.startDate);
+      if (!startDate) {
+        errors.push('startDate must be a valid date.');
+      }
+    }
+
+    let endDate: Date | null = null;
+    if (req.query.endDate !== undefined) {
+      endDate = parseDate(req.query.endDate);
+      if (!endDate) {
+        errors.push('endDate must be a valid date.');
+      }
+    }
+
+    if (startDate && endDate && endDate.getTime() < startDate.getTime()) {
+      errors.push('endDate must be on or after startDate.');
+    }
+
+    if (startDate || endDate) {
+      const dateFilter: Record<string, Date> = {};
+      if (startDate) {
+        dateFilter.$gte = startDate;
+      }
+      if (endDate) {
+        dateFilter.$lte = endDate;
+      }
+      filter.paymentDate = dateFilter;
+    }
+
+    let utilityType: UtilityType | undefined;
+    if (req.query.utilityType !== undefined) {
+      if (typeof req.query.utilityType !== 'string') {
+        errors.push(`utilityType must be one of: ${UTILITY_TYPES.join(', ')}.`);
+      } else {
+        const normalized = req.query.utilityType.trim().toLowerCase();
+        if (!UTILITY_TYPES.includes(normalized as UtilityType)) {
+          errors.push(`utilityType must be one of: ${UTILITY_TYPES.join(', ')}.`);
+        } else {
+          utilityType = normalized as UtilityType;
+        }
+      }
+    }
+
+    let sortOrder: 1 | -1 = -1;
+    if (req.query.sortOrder !== undefined) {
+      if (req.query.sortOrder === 'asc') {
+        sortOrder = 1;
+      } else if (req.query.sortOrder === 'desc') {
+        sortOrder = -1;
+      } else {
+        errors.push('sortOrder must be either "asc" or "desc".');
+      }
+    }
+
+    if (errors.length > 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid query parameters',
+        errors,
+      });
+      return;
+    }
+
+    if (utilityType) {
+      const billFilter: Record<string, unknown> = { utilityType };
+      if (userId) {
+        billFilter.userId = userId;
+      }
+      const matchingBillIds = await Bill.find(billFilter).distinct('_id');
+      if (matchingBillIds.length === 0) {
+        res.status(200).json({
+          success: true,
+          message: 'Payment history retrieved successfully',
+          data: [],
+          pagination: {
+            totalRecords: 0,
+            currentPage: page,
+            totalPages: 0,
+            limit,
+          },
+        });
+        return;
+      }
+      filter.billId = { $in: matchingBillIds };
+    }
+
+    const skip = (page - 1) * limit;
+    const [payments, totalRecords] = await Promise.all([
+      Payment.find(filter)
+        .populate('billId', 'billNumber title utilityType amount currency dueDate status')
+        .sort({ paymentDate: sortOrder })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Payment.countDocuments(filter),
+    ]);
+
+    const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+    res.status(200).json({
+      success: true,
+      message: 'Payment history retrieved successfully',
+      data: payments,
+      pagination: {
+        totalRecords,
+        currentPage: page,
+        totalPages,
+        limit,
+      },
+    });
+  } catch (error) {
+    console.error('Error fetching payment history:', error);
     res.status(500).json({
       success: false,
       message: 'Internal server error',
