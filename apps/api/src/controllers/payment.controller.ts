@@ -492,3 +492,144 @@ export async function getPaymentDetails(req: Request, res: Response): Promise<vo
     });
   }
 }
+
+const ALLOWED_STATUS_TRANSITIONS: Readonly<Record<PaymentStatus, readonly PaymentStatus[]>> = {
+  pending: ['successful', 'failed'],
+  successful: ['refunded'],
+  failed: [],
+  refunded: [],
+};
+
+export async function updatePaymentStatus(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid payment ID.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      status?: unknown;
+      userId?: unknown;
+      user?: unknown;
+      notes?: unknown;
+    };
+
+    const nextStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+    if (!PAYMENT_STATUSES.includes(nextStatus as PaymentStatus)) {
+      res.status(400).json({
+        success: false,
+        message: `status must be one of: ${PAYMENT_STATUSES.join(', ')}.`,
+      });
+      return;
+    }
+
+    const rawUserId = body.userId ?? body.user ?? req.query.userId ?? req.query.user;
+    let userId: mongoose.Types.ObjectId | undefined;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'A valid userId ObjectId is required.',
+        });
+        return;
+      }
+      userId = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const payment = await Payment.findById(id);
+    if (!payment) {
+      res.status(404).json({
+        success: false,
+        message: 'Payment not found.',
+      });
+      return;
+    }
+
+    if (userId && !payment.userId.equals(userId)) {
+      res.status(403).json({
+        success: false,
+        message: 'You are not authorized to update this payment.',
+      });
+      return;
+    }
+
+    const currentStatus = payment.status;
+    if (currentStatus === nextStatus) {
+      res.status(400).json({
+        success: false,
+        message: `Payment is already in "${currentStatus}" status.`,
+      });
+      return;
+    }
+
+    const allowedNext = ALLOWED_STATUS_TRANSITIONS[currentStatus];
+    if (!allowedNext.includes(nextStatus as PaymentStatus)) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid status transition from "${currentStatus}" to "${nextStatus}".`,
+      });
+      return;
+    }
+
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        payment.status = nextStatus as PaymentStatus;
+        if (typeof body.notes === 'string') {
+          payment.notes = body.notes.trim().slice(0, 500);
+        }
+        await payment.save({ session });
+
+        if (nextStatus === 'successful') {
+          await Bill.findByIdAndUpdate(
+            payment.billId,
+            { $set: { status: 'paid', paidDate: payment.paymentDate } },
+            { session },
+          );
+        } else if (currentStatus === 'successful' && nextStatus === 'refunded') {
+          await Bill.findByIdAndUpdate(
+            payment.billId,
+            { $set: { status: 'unpaid' }, $unset: { paidDate: '' } },
+            { session },
+          );
+        }
+      });
+
+      res.status(200).json({
+        success: true,
+        message: 'Payment status updated successfully',
+        data: payment,
+      });
+    } finally {
+      await session.endSession();
+    }
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      const validationErrors = Object.values(error.errors).map((err) => err.message);
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: validationErrors,
+      });
+      return;
+    }
+
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error updating payment status:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
