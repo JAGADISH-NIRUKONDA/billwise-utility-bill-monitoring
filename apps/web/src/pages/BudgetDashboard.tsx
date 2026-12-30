@@ -464,8 +464,60 @@ export default function BudgetDashboard() {
             {error}
           </div>
         ) : budgets.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-10 text-center text-sm text-slate-400">
-            No budgets found. Create your first budget to start tracking utility spending.
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/70 px-6 py-12 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-400 ring-1 ring-inset ring-emerald-500/20">
+              <svg
+                className="h-6 w-6"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" />
+                <path d="M16 12h5" />
+                <circle cx="16.5" cy="12" r="0.5" fill="currentColor" />
+              </svg>
+            </div>
+            {search.trim() || periodFilter || statusFilter ? (
+              <>
+                <h2 className="mt-4 text-base font-semibold text-slate-100">
+                  No matching budgets found
+                </h2>
+                <p className="mt-1 max-w-sm text-sm text-slate-400">
+                  Try adjusting your search or clearing the active filters to see your budgets.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setPeriodFilter('');
+                    setStatusFilter('');
+                    setSortOption('default');
+                    setPage(1);
+                  }}
+                  className="mt-5 rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  Clear Filters
+                </button>
+              </>
+            ) : (
+              <>
+                <h2 className="mt-4 text-base font-semibold text-slate-100">No budgets yet</h2>
+                <p className="mt-1 max-w-sm text-sm text-slate-400">
+                  Create your first utility budget to track spending and stay ahead of your limits.
+                </p>
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="mt-5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Create Budget
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
