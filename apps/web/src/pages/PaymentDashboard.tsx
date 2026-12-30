@@ -220,13 +220,26 @@ export default function PaymentDashboard() {
 
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search transaction ID or utility..."
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search payments by transaction ID"
+                placeholder="Search transaction ID or utility..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-3 pr-14 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             <select
               value={statusFilter}
               onChange={(e) => {
