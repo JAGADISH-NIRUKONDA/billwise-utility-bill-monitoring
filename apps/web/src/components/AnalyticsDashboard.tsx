@@ -2,15 +2,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
-  CircleAlert, Clock, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
+  CircleAlert, Clock, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Upload, X, Zap,
 } from 'lucide-react';
 import {
-  intervals, loadAlerts, loadAnalytics, loadComparison, loadElectricityHistory, loadGasHistory,
-  loadNotificationPreferences, loadRecords, loadSummary, loadWaterHistory, readingQuantity,
-  saveNotificationPreferences, utilities,
+  importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
+  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
+  loadWaterHistory, readingQuantity, saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
-  type ComparisonData, type ComparisonItem, type ComparisonTrend, type Filter, type Metric,
-  type NotificationPreferences, type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
+  type ComparisonData, type ComparisonItem, type ComparisonTrend, type CsvImportResult,
+  type Filter, type Metric, type NotificationPreferences, type RecordsPage, type SmartAlert,
+  type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -589,6 +590,32 @@ export function Records({ result, page, onPage }: {
   </>;
 }
 
+export function CsvImportBanner({
+  result, error, onDismiss,
+}: {
+  result: CsvImportResult | null;
+  error?: string | null;
+  onDismiss: () => void;
+}) {
+  if (!result && !error) return null;
+  return <div className="an-import-banner" role="status">
+    <div className="an-import-main">
+      <strong>{error ? 'CSV import failed' : `Import summary: ${result!.fileName}`}</strong>
+      {error ? <p>{error}</p> : (
+        <div className="an-import-counts">
+          <span className="an-count-ok">{result!.imported} imported</span>
+          <span className="an-count-skip">{result!.skipped} skipped</span>
+          <span className="an-count-fail">{result!.failed} failed</span>
+        </div>
+      )}
+      {result && result.errors.length > 0 && (
+        <p className="an-import-note">{result.errors.slice(0, 2).join(' ')}</p>
+      )}
+    </div>
+    <button type="button" aria-label="Dismiss import summary" onClick={onDismiss}><X size={15} /></button>
+  </div>;
+}
+
 export default function AnalyticsDashboard({
   apiBase, search, userKey,
 }: { apiBase: string; search: string; userKey?: string }) {
@@ -604,6 +631,10 @@ export default function AnalyticsDashboard({
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState(search);
   const [refresh, setRefresh] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<CsvImportResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [light, setLight] = useState(() => localStorage.getItem('billwise-analytics-theme') === 'light');
   useEffect(() => {
     const timer = setTimeout(() => { setQuery(search); setPage(1); }, 300);
@@ -654,6 +685,26 @@ export default function AnalyticsDashboard({
   const resources = [electricity, water, gas, chart, comparison, alerts, electricityHistory, waterHistory, gasHistory, records];
   const loading = resources.some(item => !item.error && !item.data);
   const error = resources.find(item => item.error)?.error;
+
+  const handleCsvSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setImportError(null);
+    setImportResult(null);
+    try {
+      const text = await file.text();
+      const result = await importConsumptionCsv(apiBase, file.name, text);
+      setImportResult(result);
+      if (result.imported > 0) setRefresh(n => n + 1);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Could not import CSV file.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return <section className={'analytics' + (light ? ' an-light' : '')} aria-label="Consumption analytics">
     <div className="an-wrap">
       <div className="an-toolbar">
@@ -661,6 +712,11 @@ export default function AnalyticsDashboard({
           <p><CalendarDays size={15} aria-hidden />{month.format(new Date())} · Month to date</p>
         </div>
         <div className="an-actions">
+          <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="sr-only"
+            aria-label="Select consumption CSV file" onChange={handleCsvSelect} />
+          <button type="button" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+            <Upload size={16} aria-hidden />{importing ? 'Importing…' : 'Import CSV'}
+          </button>
           <button aria-label={light ? 'Use dark theme' : 'Use light theme'} onClick={() => {
             localStorage.setItem('billwise-analytics-theme', light ? 'dark' : 'light');
             setLight(!light);
@@ -670,6 +726,8 @@ export default function AnalyticsDashboard({
           </button>
         </div>
       </div>
+      <CsvImportBanner result={importResult} error={importError}
+        onDismiss={() => { setImportResult(null); setImportError(null); }} />
       {error && <div className="an-error" role="alert"><CircleAlert size={18} aria-hidden />{error}</div>}
       <div className="an-grid" aria-busy={loading}>
         {utilities.map((utility, index) =>

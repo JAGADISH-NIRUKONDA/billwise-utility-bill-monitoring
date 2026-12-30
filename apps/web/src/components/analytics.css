@@ -102,6 +102,19 @@
 }
 .analytics.an-light .an-date-field input { color-scheme: light; }
 .an-date-field input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.an-import-banner {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  margin-top: 18px; padding: 14px 17px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow);
+}
+.an-import-main strong { display: block; font-size: 13px; color: var(--ink); }
+.an-import-main p { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.an-import-counts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 12px; font-weight: 650; }
+.an-import-counts span { padding: 2px 9px; border-radius: 8px; }
+.an-count-ok { color: var(--teal); background: color-mix(in srgb, var(--teal) 12%, transparent); }
+.an-count-skip { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.an-count-fail { color: var(--gas); background: color-mix(in srgb, var(--gas) 12%, transparent); }
+.an-import-banner button { min-height: 30px; padding: 6px; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }

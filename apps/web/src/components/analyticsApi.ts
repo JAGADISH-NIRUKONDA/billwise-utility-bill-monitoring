@@ -68,6 +68,13 @@ export type UtilityHistoryData = {
   endDate: string;
 };
 export type ElectricityHistoryData = UtilityHistoryData;
+export type CsvImportResult = {
+  fileName: string;
+  imported: number;
+  failed: number;
+  skipped: number;
+  errors: string[];
+};
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -393,4 +400,165 @@ export function loadGasHistory(
   base: string, startDate: string, endDate: string, signal: AbortSignal,
 ): Promise<UtilityHistoryData> {
   return loadUtilityHistory(base, 'gas', startDate, endDate, signal);
+}
+
+type ParsedCsvRow = {
+  line: number;
+  date: string;
+  utility: Utility;
+  quantity: number;
+  notes?: string;
+};
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let current = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (quoted && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (ch === ',' && !quoted) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const normalizeHeader = (value: string) => value.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+const dateColumns = new Set(['date', 'recordeddate', 'periodstart']);
+const utilityColumns = new Set(['utility', 'utilitytype', 'type']);
+const valueColumns = new Set(['consumption', 'consumptionvalue', 'value', 'quantity', 'amount', 'usage']);
+const noteColumns = new Set(['notes', 'note', 'description']);
+
+function isValidIsoDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+}
+
+export function parseConsumptionCsv(csvText: string): {
+  rows: ParsedCsvRow[];
+  failed: number;
+  skipped: number;
+  errors: string[];
+} {
+  const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter(line => line.trim() !== '');
+  if (!lines.length) {
+    return { rows: [], failed: 0, skipped: 0, errors: ['CSV file is empty.'] };
+  }
+
+  const headers = splitCsvLine(lines[0]).map(normalizeHeader);
+  const dateIdx = headers.findIndex(h => dateColumns.has(h));
+  const utilityIdx = headers.findIndex(h => utilityColumns.has(h));
+  const valueIdx = headers.findIndex(h => valueColumns.has(h));
+  const noteIdx = headers.findIndex(h => noteColumns.has(h));
+
+  if (dateIdx < 0 || utilityIdx < 0 || valueIdx < 0) {
+    return {
+      rows: [], failed: 0, skipped: 0,
+      errors: ['CSV must include date, utility type, and consumption value columns.'],
+    };
+  }
+  if (lines.length === 1) {
+    return { rows: [], failed: 0, skipped: 0, errors: ['CSV file has no consumption rows.'] };
+  }
+
+  const rows: ParsedCsvRow[] = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  let failed = 0;
+  let skipped = 0;
+
+  for (let i = 1; i < lines.length; i++) {
+    const cells = splitCsvLine(lines[i]);
+    const rawDate = cells[dateIdx] ?? '';
+    const rawUtility = (cells[utilityIdx] ?? '').toLowerCase();
+    const rawValue = cells[valueIdx] ?? '';
+    const notes = noteIdx >= 0 ? (cells[noteIdx] ?? '').trim() : '';
+    const lineNum = i + 1;
+
+    if (!rawDate || !rawUtility || rawValue === '') {
+      failed++;
+      errors.push(`Row ${lineNum}: missing required date, utility, or consumption value.`);
+      continue;
+    }
+    if (!isValidIsoDate(rawDate)) {
+      failed++;
+      errors.push(`Row ${lineNum}: invalid date "${rawDate}" (use YYYY-MM-DD).`);
+      continue;
+    }
+    if (!utilities.includes(rawUtility as Utility)) {
+      failed++;
+      errors.push(`Row ${lineNum}: unsupported utility "${rawUtility}".`);
+      continue;
+    }
+    const quantity = Number(rawValue);
+    if (!Number.isFinite(quantity) || quantity < 0) {
+      failed++;
+      errors.push(`Row ${lineNum}: consumption value "${rawValue}" must be a non-negative number.`);
+      continue;
+    }
+
+    const utility = rawUtility as Utility;
+    const dedupeKey = `${utility}:${rawDate}`;
+    if (seen.has(dedupeKey)) {
+      skipped++;
+      continue;
+    }
+    seen.add(dedupeKey);
+    rows.push({ line: lineNum, date: rawDate, utility, quantity, ...(notes ? { notes } : {}) });
+  }
+
+  return { rows, failed, skipped, errors };
+}
+
+export async function importConsumptionCsv(
+  base: string, fileName: string, csvText: string, signal?: AbortSignal,
+): Promise<CsvImportResult> {
+  const parsed = parseConsumptionCsv(csvText);
+  let imported = 0;
+  let failed = parsed.failed;
+  let skipped = parsed.skipped;
+  const errors = [...parsed.errors];
+  const endpoint = base.replace(/\/$/, '') + '/api/consumption';
+
+  for (const row of parsed.rows) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'include',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        utility: row.utility,
+        quantity: row.quantity,
+        date: row.date,
+        ...(row.notes ? { notes: row.notes } : {}),
+      }),
+    });
+    if (response.status === 401) {
+      throw new Error('An authenticated BillWise session is required to import consumption.');
+    }
+    if (response.status === 409) {
+      skipped++;
+      continue;
+    }
+    if (!response.ok) {
+      failed++;
+      errors.push(`Row ${row.line}: failed to save record.`);
+      continue;
+    }
+    imported++;
+  }
+
+  return { fileName, imported, failed, skipped, errors };
 }
