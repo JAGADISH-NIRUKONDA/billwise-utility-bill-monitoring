@@ -391,4 +391,58 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * PATCH /api/bills/:id/status
+ * Updates a bill's payment status with transition handling.
+ */
+router.patch('/:id/status', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const nextStatus = typeof req.body?.status === 'string' ? req.body.status.trim().toLowerCase() : '';
+    if (!BILL_STATUSES.includes(nextStatus as (typeof BILL_STATUSES)[number])) {
+      res.status(400).json({ error: `status must be one of: ${BILL_STATUSES.join(', ')}.` });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const bill = await Bill.findOne(filter);
+    if (!bill) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    if (bill.status === 'cancelled' && nextStatus === 'paid') {
+      res.status(409).json({ error: 'Cannot mark a cancelled bill as paid.' });
+      return;
+    }
+
+    bill.status = nextStatus as (typeof BILL_STATUSES)[number];
+    if (nextStatus === 'paid') {
+      const providedPaidDate = req.body?.paidDate;
+      bill.paidDate =
+        providedPaidDate && !Number.isNaN(Date.parse(String(providedPaidDate)))
+          ? new Date(String(providedPaidDate))
+          : new Date();
+    } else if (nextStatus === 'unpaid' || nextStatus === 'pending' || nextStatus === 'overdue') {
+      bill.paidDate = undefined;
+    }
+
+    await bill.save();
+    res.status(200).json({ data: bill });
+  } catch (error: unknown) {
+    console.error('Failed to update bill status:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to update bill status.' });
+  }
+});
+
 export default router;
