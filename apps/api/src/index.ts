@@ -7,6 +7,7 @@ import budgetRoutes from './routes/budget.routes.js';
 import consumptionRouter from './routes/consumption.routes.js';
 import alertsRouter from './routes/alerts.routes.js';
 import expenseSummaryRouter from './routes/expenseSummary.routes.js';
+import paymentRouter from './routes/payment.routes.js';
 import electricityAccountsRouter from './routes/electricityAccounts.routes.js';
 import waterAccountsRouter from './routes/waterAccounts.routes.js';
 import gasAccountsRouter from './routes/gasAccounts.routes.js';
@@ -35,6 +36,7 @@ async function start(): Promise<void> {
 
     app.use('/api/budgets', budgetRoutes);
     app.use('/api/expenses', expenseSummaryRouter);
+    app.use('/api/payments', paymentRouter);
     app.use('/api/consumption', consumptionRouter);
     app.use('/api/alerts', alertsRouter);
     app.use('/api/utility-accounts/electricity', electricityAccountsRouter);
