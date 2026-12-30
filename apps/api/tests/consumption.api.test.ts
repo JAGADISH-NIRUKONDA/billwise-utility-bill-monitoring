@@ -75,7 +75,80 @@ test('/api/consumption', async t => {
   await t.test('weekly analytics requires authentication', async () => {
     assert.equal((await weekly('userId=' + input.userId)).status, 401);
   });
+  const monthly = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/monthly?${query}`);
+  await t.test('monthly analytics requires authentication', async () => {
+    assert.equal((await monthly('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
+  await t.test('monthly analytics validates year and utility', async () => {
+    for (const query of ['year=24', 'year=2024.5', 'year=2020&year=2021', 'utility=internet']) {
+      assert.equal((await monthly(query)).status, 400);
+    }
+  });
+  const readingForMonth = (start: string, value: number, end = start, unit = 'kg', owner = id) => ({
+    user: new Types.ObjectId(owner), utility: 'gas', unit, quantity: Types.Decimal128.fromString(String(value)),
+    periodStart: new Date(start), periodEnd: new Date(end),
+  });
+  await t.test('monthly analytics scopes twelve months to the owner and compares matching days', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-03-15T17:00:00Z') });
+    const rows = [
+      readingForMonth('2024-01-01', 31, '2024-01-31'),
+      readingForMonth('2024-02-01', 10), readingForMonth('2024-02-02', 5),
+      readingForMonth('2024-02-03', 43, '2024-02-29'),
+      readingForMonth('2024-03-01', 15), readingForMonth('2024-03-02', 90, '2024-03-02', 'kg', input.userId),
+      readingForMonth('2024-03-01', 0, '2024-03-02', 'm³'),
+    ];
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await monthly('utility=gas&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas',
+      periodStart: { $gte: new Date('2023-03-01'), $lt: new Date('2024-03-16') },
+    });
+    const { startDate, endDate, series } = (await response.json()).data;
+    assert.equal(startDate, '2023-04-01');
+    assert.equal(endDate, '2024-03-15');
+    assert.equal(series.length, 2);
+    const kg = series.find((s: { unit: string }) => s.unit === 'kg');
+    assert.equal(kg.points.length, 12);
+    assert.equal(kg.points[0].month, '2023-04');
+    assert.equal(kg.points[0].total, null);
+    assert.deepEqual(kg.highestMonth, { month: '2024-02', total: 58 });
+    assert.deepEqual(kg.lowestMonth, { month: '2024-01', total: 31 });
+    assert.equal(kg.points[10].coveredDays, 29);
+    assert.equal(kg.points[10].averageDaily, 2);
+    assert.equal(kg.points[10].percentageChange, 87.1);
+    assert.deepEqual(kg.points[11], {
+      month: '2024-03', total: 15, complete: false, coveredDays: 1, averageDaily: 15,
+      comparableTotal: 15, previousComparableTotal: 10, percentageChange: 50, trend: 'increase',
+    });
+  });
+  await t.test('calendar year uses December baseline, preserves zero and avoids splitting bills', async t => {
+    const rows = [
+      readingForMonth('2022-12-01', 0), readingForMonth('2023-01-01', 4),
+      readingForMonth('2023-02-01', 4), readingForMonth('2023-03-01', 2),
+      readingForMonth('2023-04-01', 5, '2023-04-03'),
+    ];
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { startDate, endDate, series } = (await (await monthly('year=2023')).json()).data;
+    assert.equal(startDate, '2023-01-01');
+    assert.equal(endDate, '2023-12-31');
+    const { points, highestMonth, lowestMonth } = series[0];
+    assert.equal(highestMonth, null);
+    assert.equal(lowestMonth, null);
+    assert.equal(points[0].percentageChange, null);
+    assert.equal(points[0].trend, 'increase');
+    assert.equal(points[1].trend, 'stable');
+    assert.equal(points[2].trend, 'decrease');
+    assert.equal(points[2].percentageChange, -50);
+    assert.equal(points[3].trend, null);
+    assert.equal(points[11].averageDaily, null);
+    rows.length = 1;
+    assert.deepEqual((await (await monthly('year=2023')).json()).data.series, []);
+  });
   await t.test('weekly analytics validates dates and utility', async () => {
     for (const query of ['utility=internet', 'startDate=2026-02-29', 'startDate=2026-05-02&endDate=2026-05-01']) {
       assert.equal((await weekly(query)).status, 400);

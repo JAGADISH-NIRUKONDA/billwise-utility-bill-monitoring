@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { Consumption, units } from '../models/consumption.js';
 import { weeklySeries, type AnalyticsGroup } from './consumption.weekly.js';
+import { monthlyRange, monthlySeries } from './consumption.monthly.js';
 
 const router = Router();
 type AuthRequest = Request & { user?: { id?: string } };
@@ -44,18 +45,29 @@ function waterLitres(quantity: number, unit: string) {
   return quantity * (unit === 'L' ? 1 : 1000);
 }
 
-router.get('/analytics/:interval(daily|weekly)', async (req: AuthRequest, res, next) => {
+router.get('/analytics/:interval(daily|weekly|monthly)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
-    const weekly = String(req.params.interval).toLowerCase() === 'weekly';
+    const interval = String(req.params.interval).toLowerCase();
+    const weekly = interval === 'weekly';
+    const monthly = interval === 'monthly';
     const { startDate, endDate, utility } = req.query;
     if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
       throw new AppError('Choose electricity, water or gas.', 400);
     }
     const day = 86400000;
-    const end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
-    const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : 6;
-    const start = startDate === undefined ? new Date(end.getTime() - lookback * day) : parseDate(startDate);
+    let start: Date, end: Date, baseline: Date;
+    if (monthly) {
+      if (startDate !== undefined || endDate !== undefined) {
+        throw new AppError('Use year to filter monthly analytics.', 400);
+      }
+      ({ start, end, baseline } = monthlyRange(req.query.year));
+    } else {
+      end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
+      const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : 6;
+      start = startDate === undefined ? new Date(end.getTime() - lookback * day) : parseDate(startDate);
+      baseline = new Date(start.getTime() - (weekly ? 7 : 1) * day);
+    }
     const days = (end.getTime() - start.getTime()) / day + 1;
     if (days < 1) throw new AppError('Start date must not exceed end date.', 400);
     // Bound the number of explicit missing points allocated per chart.
@@ -63,14 +75,14 @@ router.get('/analytics/:interval(daily|weekly)', async (req: AuthRequest, res, n
 
     const records = await Consumption.find({
       user, ...(utility && { utility }),
-      periodStart: { $gte: new Date(start.getTime() - (weekly ? 7 : 1) * day), $lt: new Date(end.getTime() + day) },
+      periodStart: { $gte: baseline, $lt: new Date(end.getTime() + day) },
     }).select('periodStart periodEnd utility unit quantity').lean();
 
     const groups = new Map<string, AnalyticsGroup>();
     for (const record of records) {
       const utcDay = Math.floor(record.periodStart.getTime() / day);
       const span = Math.floor(record.periodEnd.getTime() / day) - utcDay + 1;
-      if (span < 1 || span > (weekly ? 7 : 1)) continue;
+      if (span < 1 || span > (monthly ? 31 : weekly ? 7 : 1)) continue;
       const index = utcDay - start.getTime() / day;
       const water = record.utility === 'water';
       const quantity = Number(record.quantity.toString());
@@ -95,8 +107,8 @@ router.get('/analytics/:interval(daily|weekly)', async (req: AuthRequest, res, n
       new Date(start.getTime() + i * day).toISOString().slice(0, 10));
     const series = [];
     for (const group of groups.values()) {
-      if (weekly) {
-        const result = weeklySeries(group, start, days);
+      if (weekly || monthly) {
+        const result = monthly ? monthlySeries(group, start, days) : weeklySeries(group, start, days);
         if (result) series.push(result);
         continue;
       }
