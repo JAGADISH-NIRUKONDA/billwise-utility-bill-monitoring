@@ -90,7 +90,66 @@ test('/api/consumption', async t => {
   await t.test('comparison requires authentication', async () => {
     assert.equal((await compare('userId=' + input.userId)).status, 401);
   });
+  const trends = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/trends?${query}`);
+  await t.test('trends require authentication even with a supplied user ID', async () => {
+    assert.equal((await trends('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
+  await t.test('trends reject invalid dates, reversed ranges and unsupported utilities', async () => {
+    for (const query of ['startDate=2025-02-29', 'startDate=2024-02-01&endDate=2024-01-01', 'utility=internet']) {
+      assert.equal((await trends(query)).status, 400);
+    }
+  });
+  const trendReading = (offset: number, value: number, unit = 'kg', owner = id) => {
+    const date = new Date(Date.UTC(2024, 0, 1 + offset));
+    return { user: new Types.ObjectId(owner), utility: 'gas', unit, periodStart: date, periodEnd: date,
+      quantity: Types.Decimal128.fromString(String(value)) };
+  };
+  await t.test('trends isolate owners and compare consecutive complete windows across leap day', async t => {
+    const rows = Array.from({ length: 61 }, (_, i) => trendReading(i, i < 30 ? 2 : i === 60 ? 11 : 4));
+    rows.push(trendReading(59, 100, 'kg', input.userId));
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await trends('utility=gas&startDate=2024-02-29&endDate=2024-03-01&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas',
+      periodStart: { $gte: new Date('2024-01-01'), $lt: new Date('2024-03-02') },
+    });
+    const { series } = (await response.json()).data;
+    const { points } = series[0];
+    assert.equal(points.length, 2);
+    assert.deepEqual(points[0], {
+      date: '2024-02-29',
+      sevenDay: { movingAverage: 4, percentageChange: 0, trend: 'stable' },
+      thirtyDay: { movingAverage: 4, percentageChange: 100, trend: 'increasing' },
+    });
+    assert.equal(points[1].date, '2024-03-01');
+    assert.deepEqual(points[1].sevenDay, { movingAverage: 5, percentageChange: 25, trend: 'increasing' });
+    assert.equal(points[1].thirtyDay.percentageChange, 104.84);
+  });
+  await t.test('trends distinguish missing readings from zero and separate gas units', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-01-15T12:00:00Z') });
+    const rows = Array.from({ length: 14 }, (_, i) => trendReading(i, i < 7 ? 0 : 2));
+    rows.push(...Array.from({ length: 14 }, (_, i) => trendReading(i, i < 7 ? 2 : 0, 'm³')));
+    rows.push({ ...trendReading(13, 42), periodEnd: new Date('2024-01-15') });
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { series, startDate, endDate } = (await (await trends()).json()).data;
+    assert.equal(startDate, '2023-12-17');
+    assert.equal(endDate, '2024-01-15');
+    assert.equal(series.length, 2);
+    const points = (unit: string) => series.find((s: { unit: string }) => s.unit === unit).points;
+    assert.equal(points('kg').length, 30);
+    assert.deepEqual(points('kg')[28].sevenDay, { movingAverage: 2, percentageChange: null, trend: 'increasing' });
+    assert.deepEqual(points('m³')[28].sevenDay, { movingAverage: 0, percentageChange: -100, trend: 'decreasing' });
+    const missing = { movingAverage: null, percentageChange: null, trend: null };
+    assert.deepEqual(points('kg')[28].thirtyDay, missing);
+    assert.deepEqual(points('kg')[29].sevenDay, missing);
+    const firstWeek = points('kg').find((point: { date: string }) => point.date === '2024-01-07');
+    assert.deepEqual(firstWeek.sevenDay, { movingAverage: 0, percentageChange: null, trend: null });
+  });
   const ranges = 'startDate=2025-03-01&endDate=2025-03-04&baselineStartDate=2025-01-01&baselineEndDate=2025-01-02';
   await t.test('comparison rejects invalid, partial, repeated and reversed filters', async () => {
     for (const query of ['utility=internet', 'startDate=2025-01-01', ranges + '&endDate=2025-03-05',
