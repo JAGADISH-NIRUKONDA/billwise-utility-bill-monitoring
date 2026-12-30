@@ -17,7 +17,7 @@ export function monthlyRange(year: unknown) {
   return { start, end, baseline };
 }
 
-export function monthlySeries(group: AnalyticsGroup, start: Date, days: number) {
+export function monthlySeries(group: AnalyticsGroup, start: Date, days: number, firstMonth = 0) {
   for (const bills of group.bills.values()) bills.sort((a, b) => b.span - a.span);
   const monthAt = (i: number) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1));
   function readMonth(i: number) {
@@ -33,8 +33,8 @@ export function monthlySeries(group: AnalyticsGroup, start: Date, days: number) 
   let highestMonth: Peak | null = null;
   let lowestMonth: Peak | null = null;
   const points = [];
-  let previous = readMonth(-1);
-  for (let i = 0; i < 12; i++) {
+  let previous = readMonth(firstMonth - 1);
+  for (let i = firstMonth; i < firstMonth + 12; i++) {
     const current = readMonth(i);
     if (current.offset >= days) break;
     const { month, total, covered, complete } = current;
