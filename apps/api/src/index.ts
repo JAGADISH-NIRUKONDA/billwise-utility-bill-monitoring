@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { connectDatabase } from './config/db.js';
 import { validateEnv } from './config/env.js';
+import utilityAccountsRouter from './routes/utilityAccounts.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 const app = express();
@@ -25,6 +26,8 @@ async function start(): Promise<void> {
 
     app.use(notFoundHandler);
     app.use(errorHandler);
+
+    app.use('/api/utility-accounts', utilityAccountsRouter);
 
     await connectDatabase(env.mongoUri);
     app.listen(env.port, () => {
