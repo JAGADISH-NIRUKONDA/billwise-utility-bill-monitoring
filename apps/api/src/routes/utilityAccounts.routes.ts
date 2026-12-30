@@ -280,4 +280,36 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * DELETE /api/utility-accounts/:id
+ * Deletes a utility account by ID.
+ */
+router.delete('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid utility account ID.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const deleted = await UtilityAccount.findOneAndDelete(filter);
+    if (!deleted) {
+      res.status(404).json({ error: 'Utility account not found.' });
+      return;
+    }
+
+    res.status(200).json({ message: 'Utility account deleted.', data: { id: deleted._id } });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Failed to delete utility account:', message);
+    res.status(500).json({ error: 'Failed to delete utility account.' });
+  }
+});
+
 export default router;
