@@ -7,12 +7,13 @@ import {
 } from 'lucide-react';
 import {
   exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
-  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
-  loadSummary, loadWaterHistory, readingQuantity, saveNotificationPreferences, utilities,
+  loadConsumptionGoals, loadElectricityHistory, loadGasHistory, loadNotificationPreferences,
+  loadPeakUsage, loadRecords, loadSummary, loadWaterHistory, readingQuantity, saveConsumptionGoals,
+  saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
-  type ComparisonData, type ComparisonItem, type ComparisonTrend, type CsvImportResult,
-  type Filter, type Metric, type NotificationPreferences, type PeakUsageData, type PeakUsageItem,
-  type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
+  type ComparisonData, type ComparisonItem, type ComparisonTrend, type ConsumptionGoalsMap,
+  type CsvImportResult, type Filter, type Metric, type NotificationPreferences, type PeakUsageData,
+  type PeakUsageItem, type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -334,6 +335,151 @@ function EfficiencyMetric({ item }: { item: ComparisonItem }) {
       </strong>
     </div>
   </div>;
+}
+
+type GoalProgress = {
+  status: 'within' | 'near' | 'exceeded' | null;
+  label: string;
+  pct: number;
+  barPct: number;
+};
+
+export function getGoalProgress(current: number | null, goal: number | null | undefined): GoalProgress {
+  if (!goal || !Number.isFinite(goal) || goal <= 0) {
+    return { status: null, label: 'No goal', pct: 0, barPct: 0 };
+  }
+  const usage = current ?? 0;
+  const pct = Number(((usage / goal) * 100).toFixed(1));
+  const barPct = Math.min(100, Math.max(0, pct));
+  if (usage > goal) return { status: 'exceeded', label: 'Exceeded', pct, barPct };
+  if (pct >= 80) return { status: 'near', label: 'Near Limit', pct, barPct };
+  return { status: 'within', label: 'Within Limit', pct, barPct };
+}
+
+const defaultGoalUnits: Record<Utility, string> = { electricity: 'kWh', water: 'L', gas: 'm³' };
+
+export function ConsumptionGoals({
+  summaries, userKey, initialGoals, defaultEditing = null,
+}: {
+  summaries: Record<Utility, Resource<Metric[]>>;
+  userKey?: string;
+  initialGoals?: ConsumptionGoalsMap;
+  defaultEditing?: Utility | null;
+}) {
+  const [goals, setGoals] = useState<ConsumptionGoalsMap>(() => initialGoals ?? loadConsumptionGoals(userKey));
+  const [editing, setEditing] = useState<Utility | null>(defaultEditing);
+  const [draft, setDraft] = useState(() => (defaultEditing ? String(goals[defaultEditing] ?? '') : ''));
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loaded = initialGoals ?? loadConsumptionGoals(userKey);
+    setGoals(loaded);
+    setEditing(defaultEditing);
+    setDraft(defaultEditing ? String(loaded[defaultEditing] ?? '') : '');
+    setValidationError(null);
+  }, [userKey, initialGoals, defaultEditing]);
+
+  const startEdit = (utility: Utility) => {
+    setEditing(utility);
+    setDraft(goals[utility] ? String(goals[utility]) : '');
+    setValidationError(null);
+  };
+
+  const handleSave = (utility: Utility) => {
+    const parsed = Number(draft.trim());
+    if (!draft.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      setValidationError('Enter a positive goal greater than 0.');
+      return;
+    }
+    const next = saveConsumptionGoals({ ...goals, [utility]: parsed }, userKey);
+    setGoals(next);
+    setEditing(null);
+    setValidationError(null);
+  };
+
+  const handleRemove = (utility: Utility) => {
+    const next = { ...goals };
+    delete next[utility];
+    setGoals(saveConsumptionGoals(next, userKey));
+    setEditing(null);
+    setValidationError(null);
+  };
+
+  return <section className="an-comparison" aria-label="Monthly consumption goals">
+    <div className="an-section-head">
+      <div>
+        <h3>Monthly consumption goals</h3>
+        <p className="an-section-sub">
+          Track monthly limits · Saved locally in this browser for your account (local-only persistence)
+        </p>
+      </div>
+    </div>
+    <div className="an-grid">
+      {utilities.map(utility => {
+        const res = summaries[utility];
+        const metric = res.data?.[0];
+        const unit = metric?.unit ?? defaultGoalUnits[utility];
+        const current = metric?.total ?? null;
+        const goal = goals[utility];
+        const progress = getGoalProgress(current, goal);
+        const isEditing = editing === utility;
+
+        return <article key={utility} className={'an-card ' + utility}>
+          <svg className="an-contours" viewBox="0 0 180 110" fill="none" aria-hidden>
+            {Array.from({ length: 12 }, (_, i) => <path key={i} stroke="currentColor"
+              d={`M0 ${-25 + i * 4} C90 ${-30 + i * 3}, 60 ${115 - i * 5}, 185 ${99 - i * 6}`} />)}
+          </svg>
+          <div className="an-goal-head">
+            <h3><Badge utility={utility} />{labels[utility]}</h3>
+            {!isEditing && (
+              <button type="button" className="an-goal-btn" onClick={() => startEdit(utility)}>
+                {goal ? 'Edit' : 'Set goal'}
+              </button>
+            )}
+          </div>
+          {res.error ? <p className="an-unavailable">Goal tracking unavailable</p>
+            : !res.data ? <Skeleton />
+            : isEditing ? (
+              <div className="an-goal-form">
+                <label className="an-date-field">
+                  <span>Monthly limit ({unit})</span>
+                  <input type="number" min="0" step="any"
+                    aria-label={`${labels[utility]} monthly goal in ${unit}`}
+                    value={draft} onChange={e => { setDraft(e.target.value); setValidationError(null); }} />
+                </label>
+                {validationError && <p className="an-goal-error" role="alert">{validationError}</p>}
+                <div className="an-goal-actions">
+                  <button type="button" className="an-refresh" onClick={() => handleSave(utility)}>Save</button>
+                  <button type="button" onClick={() => { setEditing(null); setValidationError(null); }}>Cancel</button>
+                  {goal && <button type="button" onClick={() => handleRemove(utility)}>Clear</button>}
+                </div>
+              </div>
+            ) : goal ? (
+              <div className="an-metric">
+                <div className="an-eff-row">
+                  <span className={`an-eff-badge goal-${progress.status}`}>{progress.label}</span>
+                  <span className="an-eff-detail">{format.format(progress.pct)}%</span>
+                </div>
+                <div className="an-goal-values">
+                  <strong>{format.format(current ?? 0)}</strong> / {format.format(goal)} {unit}
+                </div>
+                <div className="an-goal-track" role="progressbar" aria-valuenow={Math.round(progress.pct)}
+                  aria-valuemin={0} aria-valuemax={100} aria-label={`${labels[utility]} monthly goal progress`}>
+                  <span className={`an-goal-fill goal-${progress.status}`} style={{ width: `${progress.barPct}%` }} />
+                </div>
+              </div>
+            ) : (
+              <div className="an-metric">
+                <div className="an-total">
+                  {current === null ? '—' : format.format(current)} <small>{unit}</small>
+                </div>
+                <p className="an-goal-empty">No monthly goal set</p>
+              </div>
+            )}
+        </article>;
+      })}
+    </div>
+  </section>;
 }
 
 export function UsageEfficiency({ result }: { result: Resource<ComparisonData> }) {
@@ -986,6 +1132,7 @@ export default function AnalyticsDashboard({
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
       <UsageEfficiency result={comparison} />
+      <ConsumptionGoals summaries={summaries} userKey={userKey} />
       <PeakUsage
         result={peakUsage}
         startDate={peakStart}
