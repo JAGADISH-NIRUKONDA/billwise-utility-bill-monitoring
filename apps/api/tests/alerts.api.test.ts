@@ -96,3 +96,49 @@ test('POST /api/alerts', async t => {
     assert.equal(data.consumptionId, consumptionId.toString());
   });
 });
+
+test('GET /api/alerts', async t => {
+  const user = new Types.ObjectId();
+  let authenticated = false;
+  const app = express();
+  app.use(express.json(), (req, _res, next) => {
+    if (authenticated) Object.assign(req, { user: { id: user.toString() } });
+    next();
+  });
+  app.use('/api/alerts', router);
+  app.use(errorHandler);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const get = () => fetch(`http://127.0.0.1:${address.port}/api/alerts`);
+
+  await t.test('requires authentication', async () => {
+    assert.equal((await get()).status, 401);
+  });
+
+  authenticated = true;
+  await t.test('returns active alerts and unread count for the authenticated owner', async () => {
+    const docs = [{
+      _id: new Types.ObjectId().toString(),
+      userId: user.toString(),
+      title: 'Overdue bill: Water',
+      message: 'Water bill is 5 days overdue.',
+      category: 'OVERDUE_BILL',
+      priority: 'HIGH',
+      isRead: false,
+      createdAt: '2026-03-15T10:00:00.000Z',
+    }];
+    const find = t.mock.method(Alert.collection, 'find', () => ({ toArray: async () => docs }));
+    const count = t.mock.method(Alert.collection, 'countDocuments', async () => 1);
+    const response = await get();
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0]?.userId, user);
+    assert.equal(count.mock.calls[0].arguments[0]?.isRead, false);
+    const body = await response.json();
+    assert.equal(body.unreadCount, 1);
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].category, 'OVERDUE_BILL');
+  });
+});

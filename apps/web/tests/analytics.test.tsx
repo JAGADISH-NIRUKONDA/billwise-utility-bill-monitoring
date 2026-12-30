@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConsumptionChart, KpiCard, Records, UtilityComparison } from '../src/components/AnalyticsDashboard';
+import { ConsumptionChart, KpiCard, Records, SmartAlerts, UtilityComparison } from '../src/components/AnalyticsDashboard';
 import {
-  loadAnalytics, loadComparison, loadRecords, loadSummary,
-  type AnalyticsChart, type ComparisonData, type RecordsPage,
+  loadAlerts, loadAnalytics, loadComparison, loadRecords, loadSummary,
+  type AlertsData, type AnalyticsChart, type ComparisonData, type RecordsPage,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -237,4 +237,75 @@ test('utility comparison loads compare endpoint and renders increase, decrease, 
 
   assert.match(renderToStaticMarkup(<UtilityComparison result={{}} />), /Loading usage/);
   assert.match(renderToStaticMarkup(<UtilityComparison result={{ error: 'offline' }} />), /Comparison unavailable/);
+});
+
+test('smart alerts loads stored alerts and anomalies, renders severity indicators, unread count and empty state', async t => {
+  const storedAlerts = {
+    unreadCount: 2,
+    data: [
+      {
+        _id: 'a1',
+        title: 'Upcoming bill: Electricity',
+        message: 'Electricity bill ($95) is due in 3 days.',
+        category: 'UPCOMING_BILL',
+        priority: 'MEDIUM',
+        isRead: false,
+        createdAt: '2026-03-14T09:15:00.000Z',
+      },
+      {
+        _id: 'a2',
+        title: 'Overdue bill: Water',
+        message: 'Water bill is 9 days overdue.',
+        category: 'OVERDUE_BILL',
+        priority: 'HIGH',
+        isRead: false,
+        createdAt: '2026-03-15T11:30:00.000Z',
+      },
+    ],
+  };
+  const anomalyPayload = {
+    data: {
+      series: [{
+        utility: 'gas',
+        unit: 'kg',
+        points: [{
+          date: '2026-03-13',
+          actualUsage: 14,
+          expectedUsage: 7,
+          percentageDeviation: 100,
+          severity: 'low',
+          reason: 'spike',
+        }],
+      }],
+    },
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async (url: string) =>
+    url.includes('/api/alerts') ? Response.json(storedAlerts) : Response.json(anomalyPayload));
+
+  const data = await loadAlerts(base, signal);
+  assert.equal(requests.mock.callCount(), 2);
+  assert.equal(data.unreadCount, 2);
+  assert.equal(data.alerts.length, 3);
+
+  const html = renderToStaticMarkup(<SmartAlerts result={{ data }} />);
+  assert.match(html, /2 unread/);
+  assert.match(html, /Upcoming bill: Electricity/);
+  assert.match(html, /Overdue bill: Water/);
+  assert.match(html, /Gas consumption spike/);
+  assert.match(html, /14 kg recorded vs 7 kg expected/);
+  assert.match(html, /sev-high/);
+  assert.match(html, /sev-medium/);
+  assert.match(html, /sev-low/);
+  assert.match(html, /Mar 15, 2026/);
+
+  const emptyData: AlertsData = { alerts: [], unreadCount: 0 };
+  const emptyHtml = renderToStaticMarkup(<SmartAlerts result={{ data: emptyData }} />);
+  assert.match(emptyHtml, /No active alerts right now/);
+  assert.match(emptyHtml, /0 unread/);
+
+  const noUnreadSupport: AlertsData = { alerts: [], unreadCount: null };
+  assert.doesNotMatch(renderToStaticMarkup(<SmartAlerts result={{ data: noUnreadSupport }} />), /unread/);
+
+  assert.match(renderToStaticMarkup(<SmartAlerts result={{}} />), /Loading usage/);
+  assert.match(renderToStaticMarkup(<SmartAlerts result={{ error: 'offline' }} />), /Alerts unavailable/);
 });

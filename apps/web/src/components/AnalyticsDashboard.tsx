@@ -1,18 +1,30 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
-  ArrowDownRight, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert,
-  Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
+  Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, ChevronLeft, ChevronRight,
+  CircleAlert, Clock, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
 } from 'lucide-react';
 import {
-  intervals, loadAnalytics, loadComparison, loadRecords, loadSummary, utilities,
-  type AnalyticsChart, type ChartInterval, type ComparisonData, type ComparisonItem,
-  type ComparisonTrend, type Filter, type Metric, type RecordsPage, type Utility,
+  intervals, loadAlerts, loadAnalytics, loadComparison, loadRecords, loadSummary, utilities,
+  type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
+  type ComparisonData, type ComparisonItem, type ComparisonTrend, type Filter, type Metric,
+  type RecordsPage, type SmartAlert, type Utility,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
 const labels = { electricity: 'Electricity', water: 'Water', gas: 'Gas', all: 'All utilities' };
 const intervalLabels: Record<ChartInterval, string> = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+const alertTimestamp = new Intl.DateTimeFormat('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC',
+});
+const alertCategoryLabels: Record<AlertCategory, string> = {
+  UPCOMING_BILL: 'Upcoming bill',
+  OVERDUE_BILL: 'Overdue bill',
+  HIGH_CONSUMPTION: 'High consumption',
+  USAGE_ANOMALY: 'Abnormal usage',
+  GENERAL: 'General alert',
+};
+const severityLabels: Record<AlertSeverity, string> = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' };
 const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const date = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -307,6 +319,65 @@ export function ConsumptionChart({
   </section>;
 }
 
+function AlertCategoryIcon({ category }: { category: AlertCategory }) {
+  if (category === 'UPCOMING_BILL') return <Clock size={16} aria-hidden />;
+  if (category === 'OVERDUE_BILL') return <CircleAlert size={16} aria-hidden />;
+  if (category === 'HIGH_CONSUMPTION' || category === 'USAGE_ANOMALY') return <Activity size={16} aria-hidden />;
+  return <Bell size={16} aria-hidden />;
+}
+
+function formatAlertTime(timestamp: string) {
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return timestamp;
+  return timestamp.endsWith('T00:00:00.000Z')
+    ? date.format(new Date(parsed))
+    : alertTimestamp.format(new Date(parsed));
+}
+
+export function SmartAlerts({ result }: { result: Resource<AlertsData> }) {
+  const alerts = result.data?.alerts ?? [];
+  const unreadCount = result.data?.unreadCount;
+  return <section className="an-alerts-card" aria-label="Smart alerts">
+    <div className="an-head">
+      <div>
+        <h3><Bell size={18} aria-hidden />Smart alerts</h3>
+        <p className="an-section-sub">Upcoming bills, overdue reminders and abnormal consumption</p>
+      </div>
+      {unreadCount !== null && unreadCount !== undefined && (
+        <span className="an-unread-pill" aria-label={`${unreadCount} unread alerts`}>
+          {unreadCount} unread
+        </span>
+      )}
+    </div>
+    {result.error ? <p className="an-empty"><CircleAlert aria-hidden />Alerts unavailable</p>
+      : !result.data ? <div className="an-chart-loading"><Skeleton /></div>
+      : !alerts.length ? <p className="an-empty"><Inbox aria-hidden />No active alerts right now</p>
+      : (
+        <ul className="an-alert-list">
+          {alerts.map((alert: SmartAlert) => {
+            const sevClass = alert.severity.toLowerCase();
+            return <li key={alert.id} className={`an-alert-item sev-${sevClass}${alert.isRead === false ? ' is-unread' : ''}`}>
+              <span className={`an-alert-sev sev-${sevClass}`} aria-hidden />
+              <div className="an-alert-main">
+                <div className="an-alert-top">
+                  <span className="an-alert-cat">
+                    <AlertCategoryIcon category={alert.category} />
+                    {alertCategoryLabels[alert.category] ?? alert.category}
+                  </span>
+                  <span className={`an-sev-badge sev-${sevClass}`}>{severityLabels[alert.severity]}</span>
+                  {alert.isRead === false && <span className="an-unread-dot">Unread</span>}
+                  <time className="an-alert-time" dateTime={alert.timestamp}>{formatAlertTime(alert.timestamp)}</time>
+                </div>
+                <strong className="an-alert-title">{alert.title}</strong>
+                <p className="an-alert-desc">{alert.description}</p>
+              </div>
+            </li>;
+          })}
+        </ul>
+      )}
+  </section>;
+}
+
 export function Records({ result, page, onPage }: {
   result: Resource<RecordsPage>; page: number; onPage: (page: number) => void;
 }) {
@@ -358,10 +429,12 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
     loadAnalytics(apiBase, chartInterval, chartUtility, signal), [apiBase, chartInterval, chartUtility]), refresh);
   const comparison = useResource(useCallback((signal: AbortSignal) =>
     loadComparison(apiBase, signal), [apiBase]), refresh);
+  const alerts = useResource(useCallback((signal: AbortSignal) =>
+    loadAlerts(apiBase, signal), [apiBase]), refresh);
   const records = useResource(useCallback((signal: AbortSignal) =>
     loadRecords(apiBase, filter, query, page, signal), [apiBase, filter, query, page]), refresh);
   const summaries = { electricity, water, gas };
-  const resources = [electricity, water, gas, chart, comparison, records];
+  const resources = [electricity, water, gas, chart, comparison, alerts, records];
   const loading = resources.some(item => !item.error && !item.data);
   const error = resources.find(item => item.error)?.error;
   return <section className={'analytics' + (light ? ' an-light' : '')} aria-label="Consumption analytics">
@@ -388,6 +461,7 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
+      <SmartAlerts result={alerts} />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
           <div className="an-filters" role="group" aria-label="Filter records by utility">
