@@ -46,7 +46,42 @@ test('/api/consumption', async t => {
   await t.test('PATCH requires authentication', async () => {
     assert.equal((await patch({ quantity: 1 })).status, 401);
   });
+  const remove = (body: object, key = recordId.toString()) =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/${key}`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  await t.test('DELETE requires authentication even with a supplied owner ID', async () => {
+    assert.equal((await remove({ confirm: true, userId: id })).status, 401);
+  });
   signedIn = true;
+  await t.test('DELETE validates ID and explicit boolean confirmation before writing', async t => {
+    const deletion = t.mock.method(Consumption.collection, 'findOneAndDelete', async () => null);
+    assert.equal((await remove({ confirm: true }, 'invalid')).status, 400);
+    for (const body of [{}, { confirm: false }, { confirm: 'true' }, { confirm: 1 }]) {
+      assert.equal((await remove(body)).status, 400);
+    }
+    assert.equal(deletion.mock.callCount(), 0);
+  });
+  await t.test('DELETE only removes the owned record once and hides inaccessible records', async t => {
+    const other = { _id: new Types.ObjectId(), user: new Types.ObjectId(input.userId) };
+    const records = [other, { _id: recordId, user: new Types.ObjectId(id) }];
+    t.mock.method(Consumption.collection, 'findOneAndDelete',
+      async (filter: { _id: Types.ObjectId; user: Types.ObjectId }) => {
+        const index = records.findIndex(row => row._id.equals(filter._id) && row.user.equals(filter.user));
+        return index < 0 ? null : records.splice(index, 1)[0];
+      });
+    const denied = await remove({ confirm: true, userId: input.userId }, other._id.toString());
+    assert.equal(denied.status, 404);
+    const response = await remove({ confirm: true });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      message: 'Consumption record deleted.', data: { id: recordId.toString() },
+    });
+    const repeated = await remove({ confirm: true });
+    assert.equal(repeated.status, 404);
+    assert.deepEqual(await repeated.json(), await denied.json());
+    assert.deepEqual(records, [other]);
+  });
   await t.test('PATCH validates partial updates and writes only changed owner records', async t => {
     const stored = {
       _id: recordId, user: new Types.ObjectId(id), utility: 'gas', unit: 'm³',
