@@ -22,6 +22,68 @@ function parseDate(value: unknown) {
   return new Date(value);
 }
 
+router.get('/electricity/summary', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const day = now.getUTCDate();
+    const currentStart = new Date(Date.UTC(year, month, 1));
+    const tomorrow = new Date(Date.UTC(year, month, day + 1));
+    const previousStart = new Date(Date.UTC(year, month - 1, 1));
+    const previousUntil = new Date(Math.min(Date.UTC(year, month - 1, day + 1), currentStart.getTime()));
+
+    const records = await Consumption.find({
+      user, utility: 'electricity', unit: 'kWh',
+      $or: [
+        { periodStart: { $gte: currentStart }, periodEnd: { $lt: tomorrow } },
+        { periodStart: { $gte: previousStart }, periodEnd: { $lt: previousUntil } },
+      ],
+    }).select('periodStart periodEnd quantity').sort({ periodStart: 1, periodEnd: -1 }).lean();
+
+    const daily = new Map<string, number>();
+    let current: number | null = null;
+    let previous: number | null = null;
+    let coveredThrough = '';
+    for (const record of records) {
+      const start = record.periodStart.toISOString().slice(0, 10);
+      const end = record.periodEnd.toISOString().slice(0, 10);
+      const quantity = Number(record.quantity.toString());
+      const isCurrent = record.periodStart >= currentStart;
+      if (isCurrent && start === end) {
+        daily.set(start, (daily.get(start) ?? 0) + quantity);
+      }
+      // Earliest period first, longest first on ties. Never prorate overlapping bills.
+      if (start <= coveredThrough) continue;
+      coveredThrough = end;
+      if (isCurrent) current = (current ?? 0) + quantity;
+      else previous = (previous ?? 0) + quantity;
+    }
+
+    const round = (value: number) => Number(value.toPrecision(15));
+    let highestDay: { date: string; kWh: number } | null = null;
+    let dailyTotal = 0;
+    for (const [date, usage] of daily) {
+      dailyTotal += usage;
+      if (!highestDay || usage > highestDay.kWh) highestDay = { date, kWh: usage };
+    }
+    const change = current === null || previous === null ? null : round(current) - round(previous);
+    res.json({ data: {
+      unit: 'kWh',
+      currentMonthKWh: current === null ? null : round(current),
+      previousPeriodKWh: previous === null ? null : round(previous),
+      recordedDays: daily.size,
+      averageDailyKWh: daily.size ? round(dailyTotal / daily.size) : null,
+      highestDay,
+      percentageChange: change === null || !previous ? null : Number((change / previous * 100).toFixed(2)),
+      trend: change === null ? null : change > 0 ? 'increase' : change < 0 ? 'decrease' : 'unchanged',
+    } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);

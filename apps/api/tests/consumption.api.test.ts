@@ -53,7 +53,61 @@ test('/api/consumption', async t => {
   await t.test('DELETE requires authentication even with a supplied owner ID', async () => {
     assert.equal((await remove({ confirm: true, userId: id })).status, 401);
   });
+  const summary = () => fetch(`http://127.0.0.1:${address.port}/api/consumption/electricity/summary?userId=${input.userId}`);
+  await t.test('electricity summary requires authentication', async () => {
+    assert.equal((await summary()).status, 401);
+  });
   signedIn = true;
+  await t.test('electricity summary scopes both UTC windows and uses real daily readings', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-03-15T12:00:00Z') });
+    const reading = (date: string, quantity: string, end = date) => ({
+      periodStart: new Date(date), periodEnd: new Date(end), quantity: Types.Decimal128.fromString(quantity),
+    });
+    let rows = [
+      reading('2024-02-01', '10', '2024-02-15'),
+      reading('2024-03-01', '12', '2024-03-10'),
+      reading('2024-03-02', '1.5'), reading('2024-03-15', '3'),
+    ];
+    const find = t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const response = await summary();
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'electricity', unit: 'kWh',
+      $or: [
+        { periodStart: { $gte: new Date('2024-03-01') }, periodEnd: { $lt: new Date('2024-03-16') } },
+        { periodStart: { $gte: new Date('2024-02-01') }, periodEnd: { $lt: new Date('2024-02-16') } },
+      ],
+    });
+    assert.deepEqual((await response.json()).data, {
+      unit: 'kWh', currentMonthKWh: 15, previousPeriodKWh: 10, recordedDays: 2,
+      averageDailyKWh: 2.25, highestDay: { date: '2024-03-15', kWh: 3 },
+      percentageChange: 50, trend: 'increase',
+    });
+    t.mock.timers.setTime(new Date('2024-03-31').getTime());
+    rows = [reading('2024-02-01', '10'), reading('2024-03-01', '5', '2024-03-31')];
+    const bill = (await (await summary()).json()).data;
+    assert.deepEqual(find.mock.calls[1].arguments[0]?.$or?.[1].periodEnd, { $lt: new Date('2024-03-01') });
+    assert.equal(bill.averageDailyKWh, null);
+    assert.equal(bill.highestDay, null);
+    assert.equal(bill.percentageChange, -50);
+    assert.equal(bill.trend, 'decrease');
+
+    rows = [reading('2024-02-01', '0'), reading('2024-03-01', '2')];
+    const zero = (await (await summary()).json()).data;
+    assert.equal(zero.percentageChange, null);
+    assert.equal(zero.trend, 'increase');
+    rows = [reading('2024-02-01', '0.0000002'), reading('2024-03-01', '0.0000001')];
+    const small = (await (await summary()).json()).data;
+    assert.equal(small.percentageChange, -50);
+    assert.equal(small.trend, 'decrease');
+    rows = [];
+    const empty = (await (await summary()).json()).data;
+    assert.equal(empty.currentMonthKWh, null);
+    assert.equal(empty.averageDailyKWh, null);
+    assert.equal(empty.highestDay, null);
+    assert.equal(empty.percentageChange, null);
+    assert.equal(empty.trend, null);
+  });
   await t.test('DELETE validates ID and explicit boolean confirmation before writing', async t => {
     const deletion = t.mock.method(Consumption.collection, 'findOneAndDelete', async () => null);
     assert.equal((await remove({ confirm: true }, 'invalid')).status, 400);
