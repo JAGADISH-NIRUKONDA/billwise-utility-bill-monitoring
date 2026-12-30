@@ -116,6 +116,16 @@
 .an-count-fail { color: var(--gas); background: color-mix(in srgb, var(--gas) 12%, transparent); }
 .an-import-banner button { min-height: 30px; padding: 6px; }
 .an-records-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.an-peak-date { color: var(--muted); font-size: 12px; margin: 4px 0 6px; }
+.an-peak-date strong { color: var(--ink); font-weight: 600; }
+.an-peak-msg { margin-top: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); }
+.an-records tr.is-peak { background: color-mix(in srgb, var(--gas) 7%, transparent); }
+.an-row-date { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.analytics .an-peak-tag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 650; color: var(--gas);
+  background: color-mix(in srgb, var(--gas) 14%, transparent);
+}
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }
