@@ -55,13 +55,18 @@ export type Reading = {
   quantity: number | string | { $numberDecimal: string }; unit: string; notes?: string;
 };
 export type RecordsPage = { data: Reading[]; pagination: { totalRecords: number; totalPages: number } };
-export type ElectricityHistoryData = {
-  records: Reading[];
+export type UtilityHistoryRecord = Reading & { displayQuantity: number; displayUnit: string };
+export type UtilityHistoryData = {
+  utility: Utility;
+  unit: string;
+  records: UtilityHistoryRecord[];
+  total: number;
   totalKWh: number;
   totalRecords: number;
   startDate: string;
   endDate: string;
 };
+export type ElectricityHistoryData = UtilityHistoryData;
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -317,10 +322,19 @@ export function loadRecords(base: string, filter: Filter, search: string, page: 
   return request<RecordsPage>(base, '?' + params, signal);
 }
 
-export async function loadElectricityHistory(
-  base: string, startDate: string, endDate: string, signal: AbortSignal,
-): Promise<ElectricityHistoryData> {
-  const params = new URLSearchParams({ sort: 'newest', limit: '100', page: '1', utility: 'electricity' });
+function normalizedHistoryValue(utility: Utility, row: Reading): { value: number; unit: string } {
+  const quantity = readingQuantity(row.quantity);
+  if (utility === 'water') {
+    const litres = row.unit === 'L' ? quantity : quantity * 1000;
+    return { value: Number(litres.toPrecision(15)), unit: 'L' };
+  }
+  return { value: quantity, unit: row.unit || 'kWh' };
+}
+
+export async function loadUtilityHistory(
+  base: string, utility: Utility, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<UtilityHistoryData> {
+  const params = new URLSearchParams({ sort: 'newest', limit: '100', page: '1', utility });
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
   const first = await request<RecordsPage>(base, '?' + params, signal);
@@ -335,13 +349,34 @@ export async function loadElectricityHistory(
     );
     records = [first.data, ...rest.map(r => r.data)].flat();
   }
-  const sorted = [...records].sort((a, b) => Date.parse(b.periodStart) - Date.parse(a.periodStart));
-  const totalKWh = Number(sorted.reduce((sum, row) => sum + readingQuantity(row.quantity), 0).toPrecision(15));
+  const sorted: UtilityHistoryRecord[] = [...records]
+    .sort((a, b) => Date.parse(b.periodStart) - Date.parse(a.periodStart))
+    .map(row => {
+      const { value, unit } = normalizedHistoryValue(utility, row);
+      return { ...row, displayQuantity: value, displayUnit: unit };
+    });
+  const total = Number(sorted.reduce((sum, row) => sum + row.displayQuantity, 0).toPrecision(15));
+  const unit = utility === 'water' ? 'L' : 'kWh';
   return {
+    utility,
+    unit,
     records: sorted,
-    totalKWh,
+    total,
+    totalKWh: total,
     totalRecords: first.pagination.totalRecords,
     startDate,
     endDate,
   };
+}
+
+export function loadElectricityHistory(
+  base: string, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<UtilityHistoryData> {
+  return loadUtilityHistory(base, 'electricity', startDate, endDate, signal);
+}
+
+export function loadWaterHistory(
+  base: string, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<UtilityHistoryData> {
+  return loadUtilityHistory(base, 'water', startDate, endDate, signal);
 }

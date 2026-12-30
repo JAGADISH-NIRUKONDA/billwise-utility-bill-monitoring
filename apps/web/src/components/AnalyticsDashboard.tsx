@@ -6,11 +6,11 @@ import {
 } from 'lucide-react';
 import {
   intervals, loadAlerts, loadAnalytics, loadComparison, loadElectricityHistory,
-  loadNotificationPreferences, loadRecords, loadSummary, readingQuantity,
+  loadNotificationPreferences, loadRecords, loadSummary, loadWaterHistory, readingQuantity,
   saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
-  type ComparisonData, type ComparisonItem, type ComparisonTrend, type ElectricityHistoryData,
-  type Filter, type Metric, type NotificationPreferences, type RecordsPage, type SmartAlert, type Utility,
+  type ComparisonData, type ComparisonItem, type ComparisonTrend, type Filter, type Metric,
+  type NotificationPreferences, type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -458,17 +458,19 @@ function formatReadingPeriod(startIso: string, endIso: string) {
   return start === end ? start : start + ' – ' + end;
 }
 
-export function ElectricityHistory({
-  result, startDate, endDate, onStartDate, onEndDate, onClear, invalidRange = false,
-}: {
-  result: Resource<ElectricityHistoryData>;
+type UsageHistoryProps = {
+  result: Resource<UtilityHistoryData>;
   startDate: string;
   endDate: string;
   onStartDate: (value: string) => void;
   onEndDate: (value: string) => void;
   onClear: () => void;
   invalidRange?: boolean;
-}) {
+};
+
+export function UtilityUsageHistory({
+  utility, title, unit, result, startDate, endDate, onStartDate, onEndDate, onClear, invalidRange = false,
+}: UsageHistoryProps & { utility: 'electricity' | 'water'; title: string; unit: string }) {
   const [page, setPage] = useState(1);
   useEffect(() => { setPage(1); }, [startDate, endDate, result.data]);
 
@@ -477,26 +479,27 @@ export function ElectricityHistory({
   const totalPages = Math.max(1, Math.ceil(records.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const visible = records.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const labelLower = labels[utility].toLowerCase();
 
-  return <section className="an-records an-history-card electricity" aria-label="Electricity usage history">
+  return <section className={`an-records an-history-card ${utility}`} aria-label={title}>
     <div className="an-head">
       <div>
-        <h3><Badge utility="electricity" />Electricity usage history</h3>
+        <h3><Badge utility={utility} />{title}</h3>
         <p className="an-section-sub">
           {result.data
-            ? <>Period total: <strong>{format.format(result.data.totalKWh)} kWh</strong></>
-            : 'Historical electricity consumption in kWh'}
+            ? <>Period total: <strong>{format.format(result.data.total)} {unit}</strong></>
+            : `Historical ${labelLower} consumption in ${unit}`}
         </p>
       </div>
-      <div className="an-date-range" role="group" aria-label="Filter electricity history by date range">
+      <div className="an-date-range" role="group" aria-label={`Filter ${labelLower} history by date range`}>
         <label className="an-date-field">
           <span>From</span>
-          <input type="date" aria-label="From date" value={startDate} max={endDate || undefined}
+          <input type="date" aria-label={`${labels[utility]} from date`} value={startDate} max={endDate || undefined}
             onChange={e => onStartDate(e.target.value)} />
         </label>
         <label className="an-date-field">
           <span>To</span>
-          <input type="date" aria-label="To date" value={endDate} min={startDate || undefined}
+          <input type="date" aria-label={`${labels[utility]} to date`} value={endDate} min={startDate || undefined}
             onChange={e => onEndDate(e.target.value)} />
         </label>
         {(startDate || endDate) && (
@@ -505,34 +508,42 @@ export function ElectricityHistory({
       </div>
     </div>
     {invalidRange ? <p className="an-empty"><CircleAlert aria-hidden />Start date must not exceed end date</p>
-      : result.error ? <p className="an-empty"><CircleAlert aria-hidden />Electricity history unavailable</p>
+      : result.error ? <p className="an-empty"><CircleAlert aria-hidden />{labels[utility]} history unavailable</p>
       : !result.data ? <div className="an-chart-loading"><Skeleton /></div>
-      : !records.length ? <p className="an-empty"><Inbox aria-hidden />No electricity consumption records for this period</p>
+      : !records.length ? <p className="an-empty"><Inbox aria-hidden />No {labelLower} consumption records for this period</p>
       : <>
-        <table aria-label="Electricity consumption history">
+        <table aria-label={`${labels[utility]} consumption history`}>
           <thead><tr><th>Recorded date</th><th>Notes</th><th>Consumption</th></tr></thead>
           <tbody>{visible.map(row => (
             <tr key={row._id}>
               <th scope="row">{formatReadingPeriod(row.periodStart, row.periodEnd)}</th>
               <td>{row.notes || '—'}</td>
-              <td>{format.format(readingQuantity(row.quantity))} {row.unit || 'kWh'}</td>
+              <td>{format.format(row.displayQuantity)} {row.displayUnit}</td>
             </tr>
           ))}</tbody>
         </table>
         <footer>
           <span>
-            {result.data.totalRecords} {result.data.totalRecords === 1 ? 'record' : 'records'} · Total {format.format(result.data.totalKWh)} kWh
+            {result.data.totalRecords} {result.data.totalRecords === 1 ? 'record' : 'records'} · Total {format.format(result.data.total)} {unit}
           </span>
           {totalPages > 1 && <div>
-            <button type="button" aria-label="Previous history page" disabled={safePage <= 1}
+            <button type="button" aria-label={`Previous ${labelLower} history page`} disabled={safePage <= 1}
               onClick={() => setPage(safePage - 1)}><ChevronLeft size={16} /></button>
             {safePage} / {totalPages}
-            <button type="button" aria-label="Next history page" disabled={safePage >= totalPages}
+            <button type="button" aria-label={`Next ${labelLower} history page`} disabled={safePage >= totalPages}
               onClick={() => setPage(safePage + 1)}><ChevronRight size={16} /></button>
           </div>}
         </footer>
       </>}
   </section>;
+}
+
+export function ElectricityHistory(props: UsageHistoryProps) {
+  return <UtilityUsageHistory utility="electricity" title="Electricity usage history" unit="kWh" {...props} />;
+}
+
+export function WaterHistory(props: UsageHistoryProps) {
+  return <UtilityUsageHistory utility="water" title="Water usage history" unit="L" {...props} />;
 }
 
 export function Records({ result, page, onPage }: {
@@ -572,6 +583,8 @@ export default function AnalyticsDashboard({
   const [chartInterval, setChartInterval] = useState<ChartInterval>('daily');
   const [historyStart, setHistoryStart] = useState('');
   const [historyEnd, setHistoryEnd] = useState('');
+  const [waterStart, setWaterStart] = useState('');
+  const [waterEnd, setWaterEnd] = useState('');
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState(search);
   const [refresh, setRefresh] = useState(0);
@@ -592,14 +605,27 @@ export default function AnalyticsDashboard({
   const historyRangeInvalid = Boolean(historyStart && historyEnd && historyStart > historyEnd);
   const electricityHistory = useResource(useCallback((signal: AbortSignal) => {
     if (historyRangeInvalid) {
-      return Promise.resolve({ records: [], totalKWh: 0, totalRecords: 0, startDate: historyStart, endDate: historyEnd });
+      return Promise.resolve({
+        utility: 'electricity' as const, unit: 'kWh', records: [], total: 0, totalKWh: 0,
+        totalRecords: 0, startDate: historyStart, endDate: historyEnd,
+      });
     }
     return loadElectricityHistory(apiBase, historyStart, historyEnd, signal);
   }, [apiBase, historyStart, historyEnd, historyRangeInvalid]), refresh);
+  const waterRangeInvalid = Boolean(waterStart && waterEnd && waterStart > waterEnd);
+  const waterHistory = useResource(useCallback((signal: AbortSignal) => {
+    if (waterRangeInvalid) {
+      return Promise.resolve({
+        utility: 'water' as const, unit: 'L', records: [], total: 0, totalKWh: 0,
+        totalRecords: 0, startDate: waterStart, endDate: waterEnd,
+      });
+    }
+    return loadWaterHistory(apiBase, waterStart, waterEnd, signal);
+  }, [apiBase, waterStart, waterEnd, waterRangeInvalid]), refresh);
   const records = useResource(useCallback((signal: AbortSignal) =>
     loadRecords(apiBase, filter, query, page, signal), [apiBase, filter, query, page]), refresh);
   const summaries = { electricity, water, gas };
-  const resources = [electricity, water, gas, chart, comparison, alerts, electricityHistory, records];
+  const resources = [electricity, water, gas, chart, comparison, alerts, electricityHistory, waterHistory, records];
   const loading = resources.some(item => !item.error && !item.data);
   const error = resources.find(item => item.error)?.error;
   return <section className={'analytics' + (light ? ' an-light' : '')} aria-label="Consumption analytics">
@@ -635,6 +661,15 @@ export default function AnalyticsDashboard({
         onEndDate={setHistoryEnd}
         onClear={() => { setHistoryStart(''); setHistoryEnd(''); }}
         invalidRange={historyRangeInvalid}
+      />
+      <WaterHistory
+        result={waterHistory}
+        startDate={waterStart}
+        endDate={waterEnd}
+        onStartDate={setWaterStart}
+        onEndDate={setWaterEnd}
+        onClear={() => { setWaterStart(''); setWaterEnd(''); }}
+        invalidRange={waterRangeInvalid}
       />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
