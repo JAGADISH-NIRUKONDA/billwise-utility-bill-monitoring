@@ -1,0 +1,267 @@
+import { Router, type Request } from 'express';
+import mongoose from 'mongoose';
+import { AppError } from '../middleware/errorHandler.js';
+import { Consumption, units } from '../models/consumption.js';
+
+const router = Router();
+type AuthRequest = Request & { user?: { id?: string } };
+
+function authenticatedUser(req: AuthRequest) {
+  const user = req.user?.id;
+  if (!user || !mongoose.isObjectIdOrHexString(user)) {
+    throw new AppError('Authentication required.', 401);
+  }
+  return user;
+}
+
+function parseDate(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
+    throw new AppError('Provide a valid date in YYYY-MM-DD format.', 400);
+  }
+  return new Date(value);
+}
+
+router.get('/electricity/summary', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const day = now.getUTCDate();
+    const currentStart = new Date(Date.UTC(year, month, 1));
+    const tomorrow = new Date(Date.UTC(year, month, day + 1));
+    const previousStart = new Date(Date.UTC(year, month - 1, 1));
+    const previousUntil = new Date(Math.min(Date.UTC(year, month - 1, day + 1), currentStart.getTime()));
+
+    const records = await Consumption.find({
+      user, utility: 'electricity', unit: 'kWh',
+      $or: [
+        { periodStart: { $gte: currentStart }, periodEnd: { $lt: tomorrow } },
+        { periodStart: { $gte: previousStart }, periodEnd: { $lt: previousUntil } },
+      ],
+    }).select('periodStart periodEnd quantity').sort({ periodStart: 1, periodEnd: -1 }).lean();
+
+    const daily = new Map<string, number>();
+    let current: number | null = null;
+    let previous: number | null = null;
+    let coveredThrough = '';
+    for (const record of records) {
+      const start = record.periodStart.toISOString().slice(0, 10);
+      const end = record.periodEnd.toISOString().slice(0, 10);
+      const quantity = Number(record.quantity.toString());
+      const isCurrent = record.periodStart >= currentStart;
+      if (isCurrent && start === end) {
+        daily.set(start, (daily.get(start) ?? 0) + quantity);
+      }
+      // Earliest period first, longest first on ties. Never prorate overlapping bills.
+      if (start <= coveredThrough) continue;
+      coveredThrough = end;
+      if (isCurrent) current = (current ?? 0) + quantity;
+      else previous = (previous ?? 0) + quantity;
+    }
+
+    const round = (value: number) => Number(value.toPrecision(15));
+    let highestDay: { date: string; kWh: number } | null = null;
+    let dailyTotal = 0;
+    for (const [date, usage] of daily) {
+      dailyTotal += usage;
+      if (!highestDay || usage > highestDay.kWh) highestDay = { date, kWh: usage };
+    }
+    const change = current === null || previous === null ? null : round(current) - round(previous);
+    res.json({ data: {
+      unit: 'kWh',
+      currentMonthKWh: current === null ? null : round(current),
+      previousPeriodKWh: previous === null ? null : round(previous),
+      recordedDays: daily.size,
+      averageDailyKWh: daily.size ? round(dailyTotal / daily.size) : null,
+      highestDay,
+      percentageChange: change === null || !previous ? null : Number((change / previous * 100).toFixed(2)),
+      trend: change === null ? null : change > 0 ? 'increase' : change < 0 ? 'decrease' : 'unchanged',
+    } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const allowed = ['search', 'utility', 'startDate', 'endDate', 'sort', 'page', 'limit'];
+    for (const [key, value] of Object.entries(req.query)) {
+      if (!allowed.includes(key) || typeof value !== 'string') {
+        throw new AppError('Unknown or repeated query parameter.', 400);
+      }
+    }
+    const { search, utility, startDate, endDate, sort = 'newest', page = '1', limit = '10' } =
+      req.query as Record<string, string>;
+    if (utility !== undefined && !Object.hasOwn(units, utility)) {
+      throw new AppError('Choose electricity, water or gas.', 400);
+    }
+    if (sort !== 'newest' && sort !== 'oldest') {
+      throw new AppError('Sort must be newest or oldest.', 400);
+    }
+    const skip = (Number(page) - 1) * Number(limit);
+    if (!/^[1-9]\d*$/.test(page) || !/^[1-9]\d*$/.test(limit) || Number(limit) > 100 ||
+        !Number.isSafeInteger(Number(page)) || !Number.isSafeInteger(skip)) {
+      throw new AppError('Use a positive page and a limit from 1 to 100.', 400);
+    }
+    const start = startDate === undefined ? undefined : parseDate(startDate);
+    const end = endDate === undefined ? undefined : parseDate(endDate);
+    if (start && end && start > end) {
+      throw new AppError('Start date must not exceed end date.', 400);
+    }
+    end?.setUTCHours(23, 59, 59, 999);
+    const term = search?.trim();
+    if (term && (term.length > 500 || term.includes('\0'))) {
+      throw new AppError('Invalid notes search.', 400);
+    }
+    // Include any consumption period overlapping the requested UTC days.
+    const filter = {
+      user,
+      ...(utility && { utility }),
+      ...(start && { periodEnd: { $gte: start } }),
+      ...(end && { periodStart: { $lte: end } }),
+      ...(term && { notes: new RegExp(term.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'), 'i') }),
+    };
+    const direction = sort === 'newest' ? -1 : 1;
+    const [data, totalRecords] = await Promise.all([
+      Consumption.find(filter).sort({ periodStart: direction, _id: direction })
+        .skip(skip).limit(Number(limit)).lean(),
+      Consumption.countDocuments(filter),
+    ]);
+    res.json({ data, pagination: {
+      page: Number(page), limit: Number(limit), totalRecords, totalPages: Math.ceil(totalRecords / Number(limit)),
+    } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+
+    const { utility, quantity, notes, date = new Date().toISOString().slice(0, 10) } = req.body ?? {};
+    if (typeof utility !== 'string' || !Object.hasOwn(units, utility)) {
+      throw new AppError('Choose electricity, water or gas.', 400);
+    }
+    if (typeof quantity !== 'number' && typeof quantity !== 'string') {
+      throw new AppError('A numeric quantity is required.', 400);
+    }
+    if (notes !== undefined && typeof notes !== 'string') {
+      throw new AppError('Notes must be text.', 400);
+    }
+    const day = parseDate(date);
+
+    const record = await Consumption.create({
+      user, utility, quantity, notes,
+      unit: units[utility as keyof typeof units][0],
+      periodStart: day,
+      periodEnd: day,
+    });
+    res.status(201).json({ message: 'Consumption recorded successfully.', data: record });
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      return next(new AppError('Provide a finite, non-negative consumption quantity.', 400));
+    }
+    if (error instanceof Error && 'code' in error && error.code === 11000) {
+      return next(new AppError('Consumption already recorded for this utility and date.', 409));
+    }
+    next(error);
+  }
+});
+
+// Compare Decimal128 values without rounding through JavaScript numbers.
+function decimalKey(value: mongoose.Types.Decimal128) {
+  const [mantissa, exponent = '0'] = value.toString().split('E');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  const significant = digits.replace(/0+$/, '');
+  return significant + 'E' + (Number(exponent) - fraction.length + digits.length - significant.length);
+}
+
+router.patch('/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      throw new AppError('Invalid consumption record ID.', 400);
+    }
+    const allowed = ['quantity', 'date', 'periodStart', 'periodEnd', 'notes'];
+    const fields = Object.keys(req.body ?? {});
+    if (!fields.length || fields.some(field => !allowed.includes(field))) {
+      throw new AppError('Provide only editable consumption fields.', 400);
+    }
+    const { quantity, date, periodStart, periodEnd, notes } = req.body;
+    if (date !== undefined && (periodStart !== undefined || periodEnd !== undefined)) {
+      throw new AppError('Use either date or period fields.', 400);
+    }
+    if (quantity !== undefined && typeof quantity !== 'number' && typeof quantity !== 'string') {
+      throw new AppError('A numeric quantity is required.', 400);
+    }
+    if (notes !== undefined && typeof notes !== 'string') {
+      throw new AppError('Notes must be text.', 400);
+    }
+
+    const record = await Consumption.findOne({ _id: id, user });
+    if (!record) throw new AppError('Consumption record not found.', 404);
+    const original = record.quantity;
+    if (quantity !== undefined) record.set('quantity', quantity);
+    if (notes !== undefined) record.notes = notes;
+    if (date !== undefined) record.periodStart = record.periodEnd = parseDate(date);
+    if (periodStart !== undefined) record.periodStart = parseDate(periodStart);
+    if (periodEnd !== undefined) record.periodEnd = parseDate(periodEnd);
+    if (record.periodStart > record.periodEnd) {
+      throw new AppError('Period end must be on or after the start.', 400);
+    }
+    await record.validate();
+    if (record.isModified('quantity') && decimalKey(original) === decimalKey(record.quantity)) {
+      record.quantity = original;
+      record.unmarkModified('quantity');
+    }
+    if (!record.isModified()) {
+      res.json({ message: 'Consumption record unchanged.', data: record });
+      return;
+    }
+
+    // Guard the write against concurrent changes to the validated period or owner.
+    record.$where = { user: record.user, updatedAt: record.updatedAt };
+    await record.save();
+    res.json({ message: 'Consumption updated successfully.', data: record });
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      return next(new AppError('Provide a finite, non-negative consumption quantity.', 400));
+    }
+    if (error instanceof mongoose.Error.DocumentNotFoundError) {
+      return next(new AppError('Record changed or removed. Reload and try again.', 409));
+    }
+    if (error instanceof Error && 'code' in error && error.code === 11000) {
+      return next(new AppError('Consumption already recorded for this utility and period.', 409));
+    }
+    next(error);
+  }
+});
+
+router.delete('/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      throw new AppError('Invalid consumption record ID.', 400);
+    }
+    if (req.body?.confirm !== true) {
+      throw new AppError('Set confirm to true to delete this consumption record.', 400);
+    }
+
+    const deleted = await Consumption.findOneAndDelete({ _id: id, user });
+    if (!deleted) throw new AppError('Consumption record not found.', 404);
+
+    res.status(200).json({ message: 'Consumption record deleted.', data: { id: deleted._id } });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;
