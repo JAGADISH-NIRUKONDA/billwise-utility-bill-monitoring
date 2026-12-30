@@ -61,7 +61,67 @@ test('/api/consumption', async t => {
   await t.test('water summary rejects an unauthenticated owner override', async () => {
     assert.equal((await water()).status, 401);
   });
+  const gas = () => fetch(`http://127.0.0.1:${address.port}/api/consumption/gas/summary?userId=${input.userId}`);
+  await t.test('gas summary requires authentication even with a supplied user ID', async () => {
+    assert.equal((await gas()).status, 401);
+  });
   signedIn = true;
+  await t.test('gas isolates owners, units, overlaps and equivalent month windows', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-15T12:00:00Z') });
+    const reading = (date: string, unit: string, quantity: string, end = date, owner = id) => ({
+      user: new Types.ObjectId(owner), utility: 'gas', periodStart: new Date(date),
+      periodEnd: new Date(end), quantity: Types.Decimal128.fromString(quantity), unit,
+    });
+    const rows = [
+      reading('2025-12-01', 'kg', '5'), reading('2025-12-02', 'm³', '10'),
+      reading('2026-01-01', 'kg', '6', '2026-01-03'),
+      reading('2026-01-02', 'm³', '4.5'), reading('2026-01-03', 'kg', '3'),
+      reading('2026-01-08', 'kg', '1.5'), reading('2026-01-15', 'kg', '99', '2026-01-15', input.userId),
+    ];
+    await new Consumption(rows[2]).validate();
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await gas();
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas', unit: { $in: ['m³', 'kWh', 'kg'] },
+      $or: [
+        { periodStart: { $gte: new Date('2026-01-01') }, periodEnd: { $lt: new Date('2026-01-16') } },
+        { periodStart: { $gte: new Date('2025-12-01') }, periodEnd: { $lt: new Date('2025-12-16') } },
+      ],
+    });
+    assert.deepEqual((await response.json()).data.byUnit, {
+      kg: {
+        currentMonth: 7.5, previousPeriod: 5, coveredDays: 4, averageDaily: 1.875,
+        highestDay: { date: '2026-01-03', quantity: 3 }, percentageChange: 50, trend: 'increase',
+      },
+      'm³': {
+        currentMonth: 4.5, previousPeriod: 10, coveredDays: 1, averageDaily: 4.5,
+        highestDay: { date: '2026-01-02', quantity: 4.5 }, percentageChange: -55, trend: 'decrease',
+      },
+    });
+  });
+  await t.test('gas handles zero, absent periods and bills without daily readings', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-15T12:00:00Z') });
+    const rows = [
+      { periodStart: new Date('2025-12-01'), periodEnd: new Date('2025-12-01'), quantity: 0, unit: 'kg' },
+      { periodStart: new Date('2026-01-01'), periodEnd: new Date('2026-01-04'), quantity: 8, unit: 'kg' },
+    ];
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { kg } = (await (await gas()).json()).data.byUnit;
+    assert.equal(kg.averageDaily, 2);
+    assert.equal(kg.highestDay, null);
+    assert.equal(kg.percentageChange, null);
+    assert.equal(kg.trend, 'increase');
+    rows.pop();
+    const missing = (await (await gas()).json()).data.byUnit.kg;
+    assert.equal(missing.currentMonth, null);
+    assert.equal(missing.averageDaily, null);
+    assert.equal(missing.trend, null);
+    rows.pop();
+    assert.deepEqual((await (await gas()).json()).data.byUnit, {});
+  });
   await t.test('water summary converts owner readings and counts covered days once', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-03-31T12:00:00Z') });
     const reading = (date: string, quantity: string, unit: string, end = date, owner = id) => ({

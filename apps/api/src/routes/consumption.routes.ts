@@ -39,6 +39,58 @@ function monthWindows(now = new Date()) {
   };
 }
 
+router.get('/gas/summary', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { currentStart, periods } = monthWindows();
+    const records = await Consumption.find({
+      user, utility: 'gas', unit: { $in: [...units.gas] }, $or: periods,
+    }).select('periodStart periodEnd quantity unit').sort({ periodStart: 1, periodEnd: -1 }).lean();
+
+    const round = (value: number) => Number(value.toPrecision(15));
+    const byUnit: Record<string, unknown> = {};
+    for (const unit of units.gas) {
+      let current: number | null = null;
+      let previous: number | null = null;
+      let coveredDays = 0;
+      let coveredThrough = '';
+      let highestDay: { date: string; quantity: number } | null = null;
+      for (const record of records) {
+        if (record.unit !== unit) continue;
+        const start = record.periodStart.toISOString().slice(0, 10);
+        const end = record.periodEnd.toISOString().slice(0, 10);
+        const quantity = Number(record.quantity.toString());
+        if (!Number.isFinite(quantity) || quantity < 0 || end < start) continue;
+        const isCurrent = record.periodStart >= currentStart;
+        if (isCurrent && start === end && (!highestDay || quantity > highestDay.quantity)) {
+          highestDay = { date: start, quantity };
+        }
+        // Keep coverage independent per unit. A bill can contain a real daily peak.
+        if (start <= coveredThrough) continue;
+        coveredThrough = end;
+        if (isCurrent) {
+          current = round((current ?? 0) + quantity);
+          coveredDays += 1 + (Date.parse(end) - Date.parse(start)) / 86400000;
+        } else {
+          previous = round((previous ?? 0) + quantity);
+        }
+      }
+      if (current === null && previous === null) continue;
+      const change = current === null || previous === null ? null : current - previous;
+      byUnit[unit] = {
+        currentMonth: current, previousPeriod: previous, coveredDays,
+        averageDaily: current === null || !coveredDays ? null : round(current / coveredDays),
+        highestDay,
+        percentageChange: change === null || !previous ? null : Number((change / previous * 100).toFixed(2)),
+        trend: change === null ? null : change > 0 ? 'increase' : change < 0 ? 'decrease' : 'unchanged',
+      };
+    }
+    res.json({ data: { byUnit } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/water/summary', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
