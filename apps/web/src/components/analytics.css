@@ -35,6 +35,11 @@
   border: 1px solid var(--line); background: var(--panel);
 }
 .an-chart-card { margin-bottom: 26px; }
+.an-comparison { margin-bottom: 26px; }
+.an-comparison .an-grid { margin-top: 14px; margin-bottom: 0; }
+.an-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.an-section-head h3 { font-size: 18px; }
+.an-section-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }

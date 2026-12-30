@@ -5,8 +5,9 @@ import {
   Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
 } from 'lucide-react';
 import {
-  intervals, loadAnalytics, loadRecords, loadSummary, utilities,
-  type AnalyticsChart, type ChartInterval, type Filter, type Metric, type RecordsPage, type Utility,
+  intervals, loadAnalytics, loadComparison, loadRecords, loadSummary, utilities,
+  type AnalyticsChart, type ChartInterval, type ComparisonData, type ComparisonItem,
+  type ComparisonTrend, type Filter, type Metric, type RecordsPage, type Utility,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -52,18 +53,33 @@ function Badge({ utility }: { utility: Utility }) {
   return <span className={'an-icon ' + utility}><Icon size={20} aria-hidden /></span>;
 }
 
+function ChangeIndicator({
+  trend, percentageChange, zeroBaseline, comparisonLabel,
+}: {
+  trend: ComparisonTrend | null;
+  percentageChange: number | null;
+  zeroBaseline?: boolean;
+  comparisonLabel: string;
+}) {
+  if (!trend) return <>{comparisonLabel}</>;
+  const Arrow = trend === 'increase' ? ArrowUpRight : trend === 'decrease' ? ArrowDownRight : Minus;
+  const pct = percentageChange !== null && Number.isFinite(percentageChange) && !zeroBaseline
+    ? format.format(Math.abs(percentageChange)) + '%'
+    : trend === 'increase' ? 'Up' : trend === 'decrease' ? 'Down' : 'Unchanged';
+  return <>
+    <span className={trend}><Arrow size={15} aria-hidden />
+      <span className="sr-only">{trend} </span>
+      {pct}</span>{comparisonLabel}
+  </>;
+}
+
 function Usage({ metric }: { metric: Metric }) {
   const { unit, total, average, trend, percentageChange } = metric;
-  const Arrow = trend === 'increase' ? ArrowUpRight : trend === 'decrease' ? ArrowDownRight : Minus;
   return <div className="an-metric">
     <div className="an-total">{total == null ? '—' : <Count value={total} />} <small>{unit}</small></div>
     <div className="an-change">
-      {total == null ? 'No readings this month' : !trend ? 'No previous period' : <>
-        <span className={trend}><Arrow size={15} aria-hidden />
-          <span className="sr-only">{trend} </span>
-          {percentageChange == null ? (trend === 'increase' ? 'Up' : trend === 'decrease' ? 'Down' : 'Stable')
-            : format.format(Math.abs(percentageChange)) + '%'}</span>vs last month
-      </>}
+      {total == null ? 'No readings this month' : !trend ? 'No previous period' :
+        <ChangeIndicator trend={trend} percentageChange={percentageChange} comparisonLabel="vs last month" />}
     </div>
     <div className="an-avg">Daily average <strong>{average == null ? '—' : format.format(average) + ' ' + unit}</strong></div>
   </div>;
@@ -90,6 +106,69 @@ export function KpiCard({ utility, result, index }: {
 
 function Skeleton() {
   return <div className="an-loading" role="status"><span className="sr-only">Loading usage</span><i /><i /><i /></div>;
+}
+
+function ComparisonMetric({ item }: { item: ComparisonItem }) {
+  const { unit, currentTotal, previousTotal, percentageChange, trend } = item;
+  const zeroBaseline = previousTotal === 0;
+  return <div className="an-metric">
+    <div className="an-total">
+      {currentTotal === null ? '—' : format.format(currentTotal)} <small>{unit}</small>
+    </div>
+    <div className="an-change">
+      {currentTotal === null ? 'No current-month readings'
+        : previousTotal === null ? 'No previous-month data'
+        : zeroBaseline ? (
+          <ChangeIndicator trend={trend ?? (currentTotal > 0 ? 'increase' : 'unchanged')}
+            percentageChange={null} zeroBaseline comparisonLabel={`from 0 ${unit}`} />
+        ) : (
+          <ChangeIndicator trend={trend} percentageChange={percentageChange} comparisonLabel="vs previous month" />
+        )}
+    </div>
+    <div className="an-avg">
+      Previous month <strong>{previousTotal === null ? '—' : `${format.format(previousTotal)} ${unit}`}</strong>
+    </div>
+  </div>;
+}
+
+export function ComparisonCard({ utility, result, items }: {
+  utility: Utility; result: Resource<ComparisonData>; items: ComparisonItem[];
+}) {
+  return <article className={'an-card ' + utility}>
+    <svg className="an-contours" viewBox="0 0 180 110" fill="none" aria-hidden>
+      {Array.from({ length: 12 }, (_, i) => <path key={i} stroke="currentColor"
+        d={`M0 ${-25 + i * 4} C90 ${-30 + i * 3}, 60 ${115 - i * 5}, 185 ${99 - i * 6}`} />)}
+    </svg>
+    <h3><Badge utility={utility} />{labels[utility]}</h3>
+    {result.error ? <p className="an-unavailable">Comparison unavailable</p>
+      : !result.data ? <Skeleton />
+      : items.length ? items.map(item => <ComparisonMetric key={item.unit} item={item} />)
+      : <p className="an-unavailable">No comparison data</p>}
+  </article>;
+}
+
+export function UtilityComparison({ result }: { result: Resource<ComparisonData> }) {
+  const loading = !result.error && !result.data;
+  const currentPeriod = result.data?.periods.find(p => p.period === 'current');
+  const baselinePeriod = result.data?.periods.find(p => p.period === 'baseline');
+  const rangeLabel = currentPeriod && baselinePeriod
+    ? `${date.format(new Date(currentPeriod.startDate + 'T00:00:00Z'))} – ${date.format(new Date(currentPeriod.endDate + 'T00:00:00Z'))} vs ${date.format(new Date(baselinePeriod.startDate + 'T00:00:00Z'))} – ${date.format(new Date(baselinePeriod.endDate + 'T00:00:00Z'))}`
+    : 'Current month vs previous month';
+
+  return <section className="an-comparison" aria-label="Utility comparison">
+    <div className="an-section-head">
+      <div>
+        <h3>Utility comparison</h3>
+        <p className="an-section-sub">{rangeLabel}</p>
+      </div>
+    </div>
+    <div className="an-grid" aria-busy={loading}>
+      {utilities.map(utility => {
+        const items = result.data?.items.filter(item => item.utility === utility) ?? [];
+        return <ComparisonCard key={utility} utility={utility} result={result} items={items} />;
+      })}
+    </div>
+  </section>;
 }
 
 export function ConsumptionChart({
@@ -277,10 +356,12 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
   const gas = useResource(useCallback((signal: AbortSignal) => loadSummary(apiBase, 'gas', signal), [apiBase]), refresh);
   const chart = useResource(useCallback((signal: AbortSignal) =>
     loadAnalytics(apiBase, chartInterval, chartUtility, signal), [apiBase, chartInterval, chartUtility]), refresh);
+  const comparison = useResource(useCallback((signal: AbortSignal) =>
+    loadComparison(apiBase, signal), [apiBase]), refresh);
   const records = useResource(useCallback((signal: AbortSignal) =>
     loadRecords(apiBase, filter, query, page, signal), [apiBase, filter, query, page]), refresh);
   const summaries = { electricity, water, gas };
-  const resources = [electricity, water, gas, chart, records];
+  const resources = [electricity, water, gas, chart, comparison, records];
   const loading = resources.some(item => !item.error && !item.data);
   const error = resources.find(item => item.error)?.error;
   return <section className={'analytics' + (light ? ' an-light' : '')} aria-label="Consumption analytics">
@@ -306,6 +387,7 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
       </div>
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
+      <UtilityComparison result={comparison} />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
           <div className="an-filters" role="group" aria-label="Filter records by utility">
