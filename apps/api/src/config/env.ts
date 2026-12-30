@@ -6,6 +6,7 @@ export interface EnvConfig {
   port: number;
   mongoUri: string;
   corsOrigin: string;
+  jwtSecret: string;
 }
 
 const DEFAULT_PORT = 4000;
@@ -38,6 +39,13 @@ export function validateEnv(): EnvConfig {
 
   const corsOrigin = process.env.CORS_ORIGIN?.trim() || DEFAULT_CORS_ORIGIN;
 
+  const rawJwtSecret = process.env.JWT_SECRET?.trim();
+  if (!rawJwtSecret) {
+    errors.push('JWT_SECRET is required.');
+  } else if (rawJwtSecret.length < 16) {
+    errors.push('JWT_SECRET must be at least 16 characters.');
+  }
+
   if (errors.length > 0) {
     throw new Error(`Invalid environment configuration:\n- ${errors.join('\n- ')}`);
   }
@@ -46,5 +54,6 @@ export function validateEnv(): EnvConfig {
     port,
     mongoUri: rawMongoUri!,
     corsOrigin,
+    jwtSecret: rawJwtSecret!,
   };
 }
