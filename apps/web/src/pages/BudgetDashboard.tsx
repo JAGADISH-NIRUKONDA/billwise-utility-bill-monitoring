@@ -379,6 +379,7 @@ export default function BudgetDashboard() {
             >
               <option value="">All Periods</option>
               <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
               <option value="yearly">Yearly</option>
             </select>
             <select
