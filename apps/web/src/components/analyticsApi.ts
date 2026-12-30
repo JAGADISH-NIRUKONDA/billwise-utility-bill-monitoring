@@ -90,6 +90,22 @@ export type PeakUsageData = {
   items: PeakUsageItem[];
 };
 export type ConsumptionGoalsMap = Partial<Record<Utility, number>>;
+export type AnomalyRecord = {
+  id: string;
+  utility: Utility;
+  unit: string;
+  date: string;
+  actualUsage: number;
+  expectedUsage: number | null;
+  percentageDeviation: number;
+  severity: AlertSeverity;
+  reason: 'spike' | 'drop';
+};
+export type AnomalyHistoryData = {
+  startDate: string;
+  endDate: string;
+  records: AnomalyRecord[];
+};
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -232,13 +248,15 @@ type RawAlert = {
 
 type RawAnomalies = {
   data: {
+    startDate?: string;
+    endDate?: string;
     series: Array<{
       utility: Utility;
       unit: string;
       points: Array<{
         date: string;
         actualUsage: number;
-        expectedUsage: number;
+        expectedUsage?: number | null;
         percentageDeviation: number;
         severity: 'low' | 'medium' | 'high';
         reason: 'spike' | 'drop';
@@ -246,6 +264,38 @@ type RawAnomalies = {
     }>;
   };
 };
+
+function mapAnomalies(anomalyBody: RawAnomalies | null | undefined): AnomalyRecord[] {
+  const out: AnomalyRecord[] = [];
+  for (const s of anomalyBody?.data?.series ?? []) {
+    for (const p of s.points ?? []) {
+      out.push({
+        id: `anomaly:${s.utility}:${s.unit}:${p.date}`,
+        utility: s.utility,
+        unit: s.unit,
+        date: p.date,
+        actualUsage: p.actualUsage,
+        expectedUsage: p.expectedUsage ?? null,
+        percentageDeviation: p.percentageDeviation,
+        severity: p.severity.toUpperCase() as AlertSeverity,
+        reason: p.reason,
+      });
+    }
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export async function loadAnomalyHistory(
+  base: string, filter: Filter, signal: AbortSignal,
+): Promise<AnomalyHistoryData> {
+  const query = filter !== 'all' ? `?utility=${filter}` : '';
+  const body = await request<RawAnomalies>(base, '/analytics/anomalies' + query, signal);
+  return {
+    startDate: body.data?.startDate ?? '',
+    endDate: body.data?.endDate ?? '',
+    records: mapAnomalies(body),
+  };
+}
 
 const alertQty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const alertUtilityNames: Record<Utility, string> = { electricity: 'Electricity', water: 'Water', gas: 'Gas' };
@@ -272,20 +322,18 @@ export async function loadAlerts(base: string, signal: AbortSignal): Promise<Ale
       ? storedBody.unreadCount
       : rows.filter(row => row.isRead === false).length;
 
-  const anomalies: SmartAlert[] = [];
-  for (const s of anomalyBody?.data?.series ?? []) {
-    const name = alertUtilityNames[s.utility] ?? s.utility;
-    for (const p of s.points ?? []) {
-      anomalies.push({
-        id: `anomaly:${s.utility}:${s.unit}:${p.date}`,
-        title: `${name} consumption ${p.reason}`,
-        description: `${alertQty.format(p.actualUsage)} ${s.unit} recorded vs ${alertQty.format(p.expectedUsage)} ${s.unit} expected (${alertQty.format(p.percentageDeviation)}% ${p.reason === 'spike' ? 'above' : 'below'} 7-day average).`,
-        category: 'USAGE_ANOMALY',
-        severity: p.severity.toUpperCase() as AlertSeverity,
-        timestamp: p.date + 'T00:00:00.000Z',
-      });
-    }
-  }
+  const anomalies: SmartAlert[] = mapAnomalies(anomalyBody).map(p => {
+    const name = alertUtilityNames[p.utility] ?? p.utility;
+    const expectedText = p.expectedUsage !== null ? `${alertQty.format(p.expectedUsage)} ${p.unit}` : 'baseline';
+    return {
+      id: p.id,
+      title: `${name} consumption ${p.reason}`,
+      description: `${alertQty.format(p.actualUsage)} ${p.unit} recorded vs ${expectedText} expected (${alertQty.format(p.percentageDeviation)}% ${p.reason === 'spike' ? 'above' : 'below'} 7-day average).`,
+      category: 'USAGE_ANOMALY',
+      severity: p.severity,
+      timestamp: p.date + 'T00:00:00.000Z',
+    };
+  });
 
   const seen = new Set(storedAlerts.map(a => `${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`));
   const merged = [
