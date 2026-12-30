@@ -18,6 +18,100 @@ function getUserId(req: AuthRequest): string | undefined {
 }
 
 /**
+ * GET /api/bills
+ * Lists bills for a user with filters, sorting, and pagination.
+ */
+router.get('/', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      res.status(400).json({ error: 'A valid userId query parameter is required.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { userId };
+
+    if (typeof req.query.utilityAccountId === 'string' && req.query.utilityAccountId.trim()) {
+      const accountId = req.query.utilityAccountId.trim();
+      if (!isValidObjectId(accountId)) {
+        res.status(400).json({ error: 'Invalid utilityAccountId.' });
+        return;
+      }
+      filter.utilityAccountId = accountId;
+    }
+
+    const utilityType = typeof req.query.utilityType === 'string' ? req.query.utilityType.trim().toLowerCase() : '';
+    if (utilityType) {
+      if (!UTILITY_TYPES.includes(utilityType as (typeof UTILITY_TYPES)[number])) {
+        res.status(400).json({ error: `utilityType must be one of: ${UTILITY_TYPES.join(', ')}.` });
+        return;
+      }
+      filter.utilityType = utilityType;
+    }
+
+    const status = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : '';
+    if (status) {
+      if (!BILL_STATUSES.includes(status as (typeof BILL_STATUSES)[number])) {
+        res.status(400).json({ error: `status must be one of: ${BILL_STATUSES.join(', ')}.` });
+        return;
+      }
+      filter.status = status;
+    }
+
+    if (typeof req.query.category === 'string' && req.query.category.trim()) {
+      filter.category = req.query.category.trim();
+    }
+
+    const dueFrom = typeof req.query.dueFrom === 'string' ? req.query.dueFrom.trim() : '';
+    const dueTo = typeof req.query.dueTo === 'string' ? req.query.dueTo.trim() : '';
+    if (dueFrom || dueTo) {
+      const range: Record<string, Date> = {};
+      if (dueFrom && !Number.isNaN(Date.parse(dueFrom))) range.$gte = new Date(dueFrom);
+      if (dueTo && !Number.isNaN(Date.parse(dueTo))) range.$lte = new Date(dueTo);
+      if (Object.keys(range).length > 0) filter.dueDate = range;
+    }
+
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    if (search) {
+      const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ title: regex }, { billNumber: regex }, { category: regex }, { notes: regex }];
+    }
+
+    const allowedSortFields = new Set(['dueDate', 'amount', 'issueDate', 'createdAt', 'status']);
+    const sortByRaw = typeof req.query.sortBy === 'string' ? req.query.sortBy.trim() : 'dueDate';
+    const sortBy = allowedSortFields.has(sortByRaw) ? sortByRaw : 'dueDate';
+    const sortOrder = req.query.sortOrder === 'desc' ? -1 : 1;
+
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit ?? '20'), 10) || 20));
+    const skip = (page - 1) * limit;
+
+    const [bills, total] = await Promise.all([
+      Bill.find(filter)
+        .populate('utilityAccountId', 'name provider utilityType accountNumber')
+        .sort({ [sortBy]: sortOrder })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Bill.countDocuments(filter),
+    ]);
+
+    res.status(200).json({
+      data: bills,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error: unknown) {
+    console.error('Failed to list bills:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to list bills.' });
+  }
+});
+
+/**
  * POST /api/bills
  * Creates a new bill linked to a utility account.
  */
