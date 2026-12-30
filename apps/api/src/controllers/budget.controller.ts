@@ -244,3 +244,151 @@ export async function createBudget(req: Request, res: Response): Promise<void> {
     });
   }
 }
+
+const SORTABLE_FIELDS = ['createdAt', 'amount'] as const;
+type SortableField = (typeof SORTABLE_FIELDS)[number];
+
+export async function listBudgets(req: Request, res: Response): Promise<void> {
+  try {
+    const errors: string[] = [];
+    const filter: Record<string, unknown> = {};
+
+    const rawUserId = req.query.user ?? req.query.userId;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        errors.push('user query parameter must be a valid ObjectId.');
+      } else {
+        filter.user = new mongoose.Types.ObjectId(rawUserId);
+      }
+    }
+
+    let page = 1;
+    if (req.query.page !== undefined) {
+      const parsedPage = Number(req.query.page);
+      if (!Number.isInteger(parsedPage) || parsedPage < 1) {
+        errors.push('page must be a positive integer.');
+      } else {
+        page = parsedPage;
+      }
+    }
+
+    let limit = 10;
+    if (req.query.limit !== undefined) {
+      const parsedLimit = Number(req.query.limit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+        errors.push('limit must be an integer between 1 and 100.');
+      } else {
+        limit = parsedLimit;
+      }
+    }
+
+    if (req.query.period !== undefined) {
+      if (typeof req.query.period !== 'string') {
+        errors.push(`period must be one of: ${BUDGET_PERIODS.join(', ')}.`);
+      } else {
+        const period = req.query.period.trim().toLowerCase();
+        if (!BUDGET_PERIODS.includes(period as BudgetPeriod)) {
+          errors.push(`period must be one of: ${BUDGET_PERIODS.join(', ')}.`);
+        } else {
+          filter.period = period;
+        }
+      }
+    }
+
+    if (req.query.status !== undefined) {
+      if (typeof req.query.status !== 'string') {
+        errors.push('status must be either "active" or "inactive".');
+      } else {
+        const status = req.query.status.trim().toLowerCase();
+        if (status === 'active') {
+          filter.isActive = true;
+        } else if (status === 'inactive') {
+          filter.isActive = false;
+        } else {
+          errors.push('status must be either "active" or "inactive".');
+        }
+      }
+    } else if (req.query.isActive !== undefined) {
+      if (req.query.isActive === 'true') {
+        filter.isActive = true;
+      } else if (req.query.isActive === 'false') {
+        filter.isActive = false;
+      } else {
+        errors.push('isActive must be either "true" or "false".');
+      }
+    }
+
+    if (req.query.search !== undefined) {
+      if (typeof req.query.search !== 'string') {
+        errors.push('search must be a string.');
+      } else {
+        const search = req.query.search.trim();
+        if (search) {
+          filter.name = { $regex: escapeRegex(search), $options: 'i' };
+        }
+      }
+    }
+
+    let sortBy: SortableField = 'createdAt';
+    if (req.query.sortBy !== undefined) {
+      if (
+        typeof req.query.sortBy !== 'string' ||
+        !SORTABLE_FIELDS.includes(req.query.sortBy as SortableField)
+      ) {
+        errors.push(`sortBy must be one of: ${SORTABLE_FIELDS.join(', ')}.`);
+      } else {
+        sortBy = req.query.sortBy as SortableField;
+      }
+    }
+
+    let sortOrder: 1 | -1 = -1;
+    if (req.query.sortOrder !== undefined) {
+      if (req.query.sortOrder === 'asc') {
+        sortOrder = 1;
+      } else if (req.query.sortOrder === 'desc') {
+        sortOrder = -1;
+      } else {
+        errors.push('sortOrder must be either "asc" or "desc".');
+      }
+    }
+
+    if (errors.length > 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid query parameters',
+        errors,
+      });
+      return;
+    }
+
+    const skip = (page - 1) * limit;
+    const [budgets, totalRecords] = await Promise.all([
+      Budget.find(filter)
+        .sort({ [sortBy]: sortOrder })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Budget.countDocuments(filter),
+    ]);
+
+    const totalPages = totalRecords === 0 ? 0 : Math.ceil(totalRecords / limit);
+
+    res.status(200).json({
+      success: true,
+      message: 'Budgets retrieved successfully',
+      data: budgets,
+      pagination: {
+        totalRecords,
+        currentPage: page,
+        totalPages,
+        limit,
+      },
+    });
+  } catch (error) {
+    console.error('Error listing budgets:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}

@@ -1,8 +1,9 @@
 import { Router } from 'express';
-import { createBudget } from '../controllers/budget.controller.js';
+import { createBudget, listBudgets } from '../controllers/budget.controller.js';
 
 const router = Router();
 
+router.get('/', listBudgets);
 router.post('/', createBudget);
 
 export default router;
