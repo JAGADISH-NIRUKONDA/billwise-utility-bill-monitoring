@@ -171,4 +171,113 @@ router.post('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * PATCH /api/utility-accounts/:id
+ * Updates an existing utility account by ID.
+ */
+router.patch('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid utility account ID.' });
+      return;
+    }
+
+    const allowedFields = [
+      'name',
+      'utilityType',
+      'provider',
+      'accountNumber',
+      'meterNumber',
+      'serviceAddress',
+      'billingCycle',
+      'dueDay',
+      'currency',
+      'status',
+      'notes',
+      'metadata',
+    ] as const;
+
+    const updates: Record<string, unknown> = {};
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    for (const field of allowedFields) {
+      if (field in body) {
+        updates[field] = body[field];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No valid fields provided for update.' });
+      return;
+    }
+
+    if (
+      updates.utilityType !== undefined &&
+      !UTILITY_TYPES.includes(String(updates.utilityType).toLowerCase() as (typeof UTILITY_TYPES)[number])
+    ) {
+      res.status(400).json({
+        error: `utilityType must be one of: ${UTILITY_TYPES.join(', ')}.`,
+      });
+      return;
+    }
+    if (updates.utilityType !== undefined) {
+      updates.utilityType = String(updates.utilityType).toLowerCase();
+    }
+
+    if (
+      updates.billingCycle !== undefined &&
+      !BILLING_CYCLES.includes(String(updates.billingCycle) as (typeof BILLING_CYCLES)[number])
+    ) {
+      res.status(400).json({
+        error: `billingCycle must be one of: ${BILLING_CYCLES.join(', ')}.`,
+      });
+      return;
+    }
+
+    if (
+      updates.status !== undefined &&
+      !UTILITY_ACCOUNT_STATUSES.includes(String(updates.status) as (typeof UTILITY_ACCOUNT_STATUSES)[number])
+    ) {
+      res.status(400).json({
+        error: `status must be one of: ${UTILITY_ACCOUNT_STATUSES.join(', ')}.`,
+      });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const updated = await UtilityAccount.findOneAndUpdate(
+      filter,
+      { $set: updates },
+      { new: true, runValidators: true }
+    );
+
+    if (!updated) {
+      res.status(404).json({ error: 'Utility account not found.' });
+      return;
+    }
+
+    res.status(200).json({ data: updated });
+  } catch (error: unknown) {
+    const err = error as { code?: number; name?: string; message?: string; errors?: Record<string, { message: string }> };
+    if (err?.code === 11000) {
+      res.status(409).json({
+        error: 'A utility account with the same type and account number already exists.',
+      });
+      return;
+    }
+    if (err?.name === 'ValidationError' && err.errors) {
+      const details = Object.values(err.errors).map((e) => e.message);
+      res.status(400).json({ error: 'Validation failed.', details });
+      return;
+    }
+    console.error('Failed to update utility account:', err?.message ?? error);
+    res.status(500).json({ error: 'Failed to update utility account.' });
+  }
+});
+
 export default router;
