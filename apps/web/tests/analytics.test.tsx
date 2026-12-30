@@ -4,15 +4,17 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AnalyticsDashboard, {
   ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, KpiCard,
-  NotificationPreferencesPanel, Records, SmartAlerts, UtilityComparison, WaterHistory,
+  NotificationPreferencesPanel, PeakUsage, Records, SmartAlerts, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
   buildConsumptionCsv, consumptionExportFilename, defaultNotificationPreferences, escapeCsvCell,
   exportConsumptionCsv, importConsumptionCsv, loadAlerts, loadAnalytics, loadComparison,
-  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
-  loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv, saveNotificationPreferences,
+  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
+  loadSummary, loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv,
+  saveNotificationPreferences,
   type AlertsData, type AnalyticsChart, type ComparisonData, type CsvImportResult,
-  type ElectricityHistoryData, type NotificationPreferences, type RecordsPage, type UtilityHistoryData,
+  type ElectricityHistoryData, type NotificationPreferences, type PeakUsageData, type RecordsPage,
+  type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -683,4 +685,98 @@ test('csv consumption export respects filters, escapes cells, prevents formula i
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   }
+});
+
+test('peak usage detection finds peaks, handles zero average, highlights peak records and empty states', async t => {
+  const payload = {
+    startDate: '2026-03-01',
+    endDate: '2026-03-03',
+    series: [
+      {
+        utility: 'electricity', unit: 'kWh',
+        points: [
+          { date: '2026-03-01', total: 10 },
+          { date: '2026-03-02', total: 22 },
+          { date: '2026-03-03', total: 10 },
+        ],
+        highestDay: { date: '2026-03-02', total: 22 },
+      },
+      {
+        utility: 'water', unit: 'L',
+        points: [
+          { date: '2026-03-01', total: 0 },
+          { date: '2026-03-02', total: 0 },
+        ],
+        highestDay: { date: '2026-03-01', total: 0 },
+      },
+    ],
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: payload }));
+  const data = await loadPeakUsage(base, '2026-03-01', '2026-03-03', signal);
+  assert.equal(
+    requests.mock.calls[0].arguments[0],
+    base + 'api/consumption/analytics/daily?startDate=2026-03-01&endDate=2026-03-03',
+  );
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+  assert.equal(data.items.length, 2);
+  assert.equal(data.items[0].peakTotal, 22);
+  assert.equal(data.items[0].averageDaily, 14);
+  assert.equal(data.items[0].difference, 8);
+  assert.equal(data.items[0].percentageAboveAverage, 57.14);
+  assert.equal(data.items[1].averageDaily, 0);
+  assert.equal(data.items[1].difference, 0);
+  assert.equal(data.items[1].percentageAboveAverage, null);
+
+  const html = renderToStaticMarkup(
+    <PeakUsage
+      result={{ data }}
+      startDate="2026-03-01"
+      endDate="2026-03-03"
+      onStartDate={() => {}}
+      onEndDate={() => {}}
+      onClear={() => {}}
+    />,
+  );
+  assert.match(html, /Peak usage detection/);
+  assert.match(html, /22.*kWh/);
+  assert.match(html, /Mar 2, 2026/);
+  assert.match(html, /\+8 kWh \(\+57\.14%\)/);
+  assert.match(html, /0 L/);
+  assert.match(html, /above 0 avg/);
+  assert.match(html, /No daily readings in range/);
+  assert.doesNotMatch(html, /Infinity|NaN/);
+
+  const recordsHtml = renderToStaticMarkup(
+    <Records
+      result={{
+        data: {
+          data: [
+            { _id: '1', utility: 'electricity', periodStart: '2026-03-02', periodEnd: '2026-03-02', quantity: 22, unit: 'kWh' },
+            { _id: '2', utility: 'electricity', periodStart: '2026-03-01', periodEnd: '2026-03-01', quantity: 10, unit: 'kWh' },
+          ],
+          pagination: { totalRecords: 2, totalPages: 1 },
+        },
+      }}
+      page={1}
+      onPage={() => {}}
+      peakDates={{ electricity: ['2026-03-02'] }}
+    />,
+  );
+  assert.match(recordsHtml, /class="is-peak"/);
+  assert.match(recordsHtml, /Peak<\/span>/);
+
+  const emptyPeak: PeakUsageData = { startDate: '2026-03-01', endDate: '2026-03-03', items: [] };
+  assert.match(
+    renderToStaticMarkup(
+      <PeakUsage
+        result={{ data: emptyPeak }}
+        startDate="2026-03-01"
+        endDate="2026-03-03"
+        onStartDate={() => {}}
+        onEndDate={() => {}}
+        onClear={() => {}}
+      />,
+    ),
+    /No daily readings in range/,
+  );
 });

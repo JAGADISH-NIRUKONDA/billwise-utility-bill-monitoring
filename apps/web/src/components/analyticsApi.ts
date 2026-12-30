@@ -75,6 +75,20 @@ export type CsvImportResult = {
   skipped: number;
   errors: string[];
 };
+export type PeakUsageItem = {
+  utility: Utility;
+  unit: string;
+  peakDate: string;
+  peakTotal: number;
+  averageDaily: number;
+  difference: number;
+  percentageAboveAverage: number | null;
+};
+export type PeakUsageData = {
+  startDate: string;
+  endDate: string;
+  items: PeakUsageItem[];
+};
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -386,6 +400,58 @@ export async function exportConsumptionCsv(
     filename: consumptionExportFilename(filter),
     count: records.length,
   };
+}
+
+type RawDailySeries = {
+  utility: Utility;
+  unit: string;
+  points: Array<{ date: string; total: number | null }>;
+  highestDay?: { date: string; total: number } | null;
+};
+
+export async function loadPeakUsage(
+  base: string, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<PeakUsageData> {
+  const params = new URLSearchParams();
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+  const query = params.toString();
+  const { data } = await request<{
+    data: { startDate: string; endDate: string; series: RawDailySeries[] };
+  }>(base, '/analytics/daily' + (query ? '?' + query : ''), signal);
+
+  const items: PeakUsageItem[] = [];
+  for (const s of data.series ?? []) {
+    const recorded = (s.points ?? []).filter((p): p is { date: string; total: number } =>
+      p.total !== null && Number.isFinite(p.total));
+    if (!recorded.length) continue;
+
+    let peak = s.highestDay ?? recorded[0];
+    if (!s.highestDay) {
+      for (const point of recorded) {
+        if (point.total > peak.total) peak = point;
+      }
+    }
+
+    const sum = recorded.reduce((acc, point) => acc + point.total, 0);
+    const averageDaily = Number((sum / recorded.length).toPrecision(15));
+    const difference = Number((peak.total - averageDaily).toPrecision(15));
+    const percentageAboveAverage = averageDaily > 0
+      ? Number(((difference / averageDaily) * 100).toFixed(2))
+      : null;
+
+    items.push({
+      utility: s.utility,
+      unit: s.unit,
+      peakDate: peak.date,
+      peakTotal: peak.total,
+      averageDaily,
+      difference,
+      percentageAboveAverage,
+    });
+  }
+
+  return { startDate: data.startDate, endDate: data.endDate, items };
 }
 
 function normalizedHistoryValue(utility: Utility, row: Reading): { value: number; unit: string } {

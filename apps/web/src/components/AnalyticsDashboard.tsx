@@ -2,16 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
-  CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Upload, X, Zap,
+  CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun,
+  TrendingUp, Upload, X, Zap,
 } from 'lucide-react';
 import {
   exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
-  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
-  loadWaterHistory, readingQuantity, saveNotificationPreferences, utilities,
+  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
+  loadSummary, loadWaterHistory, readingQuantity, saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
   type ComparisonData, type ComparisonItem, type ComparisonTrend, type CsvImportResult,
-  type Filter, type Metric, type NotificationPreferences, type RecordsPage, type SmartAlert,
-  type Utility, type UtilityHistoryData,
+  type Filter, type Metric, type NotificationPreferences, type PeakUsageData, type PeakUsageItem,
+  type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -144,6 +145,101 @@ function ComparisonMetric({ item }: { item: ComparisonItem }) {
       Previous month <strong>{previousTotal === null ? '—' : `${format.format(previousTotal)} ${unit}`}</strong>
     </div>
   </div>;
+}
+
+type PeakDateMap = Partial<Record<Utility, string[]>>;
+
+function isPeakReading(row: { utility: Utility; periodStart: string; periodEnd: string }, peakDates?: PeakDateMap) {
+  const dates = peakDates?.[row.utility];
+  if (!dates?.length) return false;
+  const startDay = row.periodStart.slice(0, 10);
+  const endDay = row.periodEnd.slice(0, 10);
+  return startDay === endDay && dates.includes(startDay);
+}
+
+function PeakMetric({ item }: { item: PeakUsageItem }) {
+  const peakDay = date.format(new Date(item.peakDate + 'T00:00:00Z'));
+  const pct = item.percentageAboveAverage !== null && Number.isFinite(item.percentageAboveAverage)
+    ? ` (+${format.format(item.percentageAboveAverage)}%)`
+    : '';
+  return <div className="an-metric">
+    <div className="an-total">{format.format(item.peakTotal)} <small>{item.unit}</small></div>
+    <div className="an-peak-date">Peak on <strong>{peakDay}</strong></div>
+    <div className="an-change">
+      {item.difference > 0 ? (
+        <span className="increase">
+          <TrendingUp size={14} aria-hidden />+{format.format(item.difference)} {item.unit}{pct}
+        </span>
+      ) : (
+        <span className="unchanged">
+          <Minus size={14} aria-hidden />0 {item.unit}
+        </span>
+      )}
+      {item.averageDaily === 0 ? 'above 0 avg' : 'vs daily avg'}
+    </div>
+    <div className="an-avg">
+      Daily average <strong>{format.format(item.averageDaily)} {item.unit}</strong>
+    </div>
+  </div>;
+}
+
+export function PeakUsage({
+  result, startDate, endDate, onStartDate, onEndDate, onClear, invalidRange = false,
+}: {
+  result: Resource<PeakUsageData>;
+  startDate: string;
+  endDate: string;
+  onStartDate: (value: string) => void;
+  onEndDate: (value: string) => void;
+  onClear: () => void;
+  invalidRange?: boolean;
+}) {
+  const loading = !invalidRange && !result.error && !result.data;
+  const rangeLabel = result.data?.startDate && result.data?.endDate
+    ? `${date.format(new Date(result.data.startDate + 'T00:00:00Z'))} – ${date.format(new Date(result.data.endDate + 'T00:00:00Z'))}`
+    : 'Highest daily consumption in range';
+
+  return <section className="an-comparison" aria-label="Peak usage detection">
+    <div className="an-section-head">
+      <div>
+        <h3>Peak usage detection</h3>
+        <p className="an-section-sub">{rangeLabel}</p>
+      </div>
+      <div className="an-date-range" role="group" aria-label="Filter peak usage by date range">
+        <label className="an-date-field">
+          <span>From</span>
+          <input type="date" aria-label="Peak usage from date" value={startDate} max={endDate || undefined}
+            onChange={e => onStartDate(e.target.value)} />
+        </label>
+        <label className="an-date-field">
+          <span>To</span>
+          <input type="date" aria-label="Peak usage to date" value={endDate} min={startDate || undefined}
+            onChange={e => onEndDate(e.target.value)} />
+        </label>
+        {(startDate || endDate) && <button type="button" onClick={onClear}>Clear</button>}
+      </div>
+    </div>
+    {invalidRange ? (
+      <p className="an-empty an-peak-msg"><CircleAlert aria-hidden />Start date must not exceed end date</p>
+    ) : (
+      <div className="an-grid" aria-busy={loading}>
+        {utilities.map(utility => {
+          const items = result.data?.items.filter(item => item.utility === utility) ?? [];
+          return <article key={utility} className={'an-card ' + utility}>
+            <svg className="an-contours" viewBox="0 0 180 110" fill="none" aria-hidden>
+              {Array.from({ length: 12 }, (_, i) => <path key={i} stroke="currentColor"
+                d={`M0 ${-25 + i * 4} C90 ${-30 + i * 3}, 60 ${115 - i * 5}, 185 ${99 - i * 6}`} />)}
+            </svg>
+            <h3><Badge utility={utility} />{labels[utility]}</h3>
+            {result.error ? <p className="an-unavailable">Peak usage unavailable</p>
+              : !result.data ? <Skeleton />
+              : items.length ? items.map(item => <PeakMetric key={item.unit} item={item} />)
+              : <p className="an-unavailable">No daily readings in range</p>}
+          </article>;
+        })}
+      </div>
+    )}
+  </section>;
 }
 
 export function ComparisonCard({ utility, result, items }: {
@@ -467,6 +563,7 @@ type UsageHistoryProps = {
   onEndDate: (value: string) => void;
   onClear: () => void;
   invalidRange?: boolean;
+  peakDates?: PeakDateMap;
 };
 
 function formatHistoryTotal(data: UtilityHistoryData, fallbackUnit: string) {
@@ -479,7 +576,7 @@ function formatHistoryTotal(data: UtilityHistoryData, fallbackUnit: string) {
 }
 
 export function UtilityUsageHistory({
-  utility, title, unit, result, startDate, endDate, onStartDate, onEndDate, onClear, invalidRange = false,
+  utility, title, unit, result, startDate, endDate, onStartDate, onEndDate, onClear, invalidRange = false, peakDates,
 }: UsageHistoryProps & { utility: Utility; title: string; unit: string }) {
   const [page, setPage] = useState(1);
   useEffect(() => { setPage(1); }, [startDate, endDate, result.data]);
@@ -525,13 +622,19 @@ export function UtilityUsageHistory({
       : <>
         <table aria-label={`${labels[utility]} consumption history`}>
           <thead><tr><th>Recorded date</th><th>Notes</th><th>Consumption</th></tr></thead>
-          <tbody>{visible.map(row => (
-            <tr key={row._id}>
-              <th scope="row">{formatReadingPeriod(row.periodStart, row.periodEnd)}</th>
+          <tbody>{visible.map(row => {
+            const peak = isPeakReading(row, peakDates);
+            return <tr key={row._id} className={peak ? 'is-peak' : undefined}>
+              <th scope="row">
+                <span className="an-row-date">
+                  {formatReadingPeriod(row.periodStart, row.periodEnd)}
+                  {peak && <span className="an-peak-tag"><TrendingUp size={12} aria-hidden />Peak</span>}
+                </span>
+              </th>
               <td>{row.notes || '—'}</td>
               <td>{format.format(row.displayQuantity)}{row.displayUnit ? ' ' + row.displayUnit : ''}</td>
-            </tr>
-          ))}</tbody>
+            </tr>;
+          })}</tbody>
         </table>
         <footer>
           <span>
@@ -561,8 +664,9 @@ export function GasHistory(props: UsageHistoryProps) {
   return <UtilityUsageHistory utility="gas" title="Gas usage history" unit="" {...props} />;
 }
 
-export function Records({ result, page, onPage, invalidRange = false }: {
-  result: Resource<RecordsPage>; page: number; onPage: (page: number) => void; invalidRange?: boolean;
+export function Records({ result, page, onPage, invalidRange = false, peakDates }: {
+  result: Resource<RecordsPage>; page: number; onPage: (page: number) => void;
+  invalidRange?: boolean; peakDates?: PeakDateMap;
 }) {
   if (invalidRange) return <p className="an-empty"><CircleAlert aria-hidden />Start date must not exceed end date</p>;
   if (result.error) return <p className="an-empty"><CircleAlert aria-hidden />Records unavailable</p>;
@@ -573,8 +677,14 @@ export function Records({ result, page, onPage, invalidRange = false }: {
     <table aria-label="Recent consumption records">
       <thead><tr><th>Utility</th><th>Reading period</th><th>Notes</th><th>Consumption</th></tr></thead>
       <tbody>{data.map(row => {
-        return <tr key={row._id}>
-          <th scope="row"><span><Badge utility={row.utility} />{labels[row.utility]}</span></th>
+        const peak = isPeakReading(row, peakDates);
+        return <tr key={row._id} className={peak ? 'is-peak' : undefined}>
+          <th scope="row">
+            <span>
+              <Badge utility={row.utility} />{labels[row.utility]}
+              {peak && <span className="an-peak-tag"><TrendingUp size={12} aria-hidden />Peak</span>}
+            </span>
+          </th>
           <td>{formatReadingPeriod(row.periodStart, row.periodEnd)}</td>
           <td>{row.notes || '—'}</td>
           <td>{format.format(readingQuantity(row.quantity))} {row.unit}</td>
@@ -631,6 +741,8 @@ export default function AnalyticsDashboard({
   const [gasEnd, setGasEnd] = useState('');
   const [recordsStart, setRecordsStart] = useState('');
   const [recordsEnd, setRecordsEnd] = useState('');
+  const [peakStart, setPeakStart] = useState('');
+  const [peakEnd, setPeakEnd] = useState('');
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState(search);
   const [refresh, setRefresh] = useState(0);
@@ -691,8 +803,23 @@ export default function AnalyticsDashboard({
     }
     return loadRecords(apiBase, filter, query, page, signal, recordsStart, recordsEnd);
   }, [apiBase, filter, query, page, recordsStart, recordsEnd, recordsRangeInvalid]), refresh);
+  const peakRangeInvalid = Boolean(peakStart && peakEnd && peakStart > peakEnd);
+  const peakUsage = useResource(useCallback((signal: AbortSignal) => {
+    if (peakRangeInvalid) {
+      return Promise.resolve({ startDate: peakStart, endDate: peakEnd, items: [] });
+    }
+    return loadPeakUsage(apiBase, peakStart, peakEnd, signal);
+  }, [apiBase, peakStart, peakEnd, peakRangeInvalid]), refresh);
+  const peakDates: PeakDateMap = {};
+  for (const item of peakUsage.data?.items ?? []) {
+    const existing = peakDates[item.utility] ?? [];
+    if (!existing.includes(item.peakDate)) peakDates[item.utility] = [...existing, item.peakDate];
+  }
   const summaries = { electricity, water, gas };
-  const resources = [electricity, water, gas, chart, comparison, alerts, electricityHistory, waterHistory, gasHistory, records];
+  const resources = [
+    electricity, water, gas, chart, comparison, peakUsage, alerts,
+    electricityHistory, waterHistory, gasHistory, records,
+  ];
   const loading = resources.some(item => !item.error && !item.data);
   const error = exportError || resources.find(item => item.error)?.error;
   const canExport = Boolean(!recordsRangeInvalid && records.data && records.data.data.length > 0);
@@ -770,6 +897,15 @@ export default function AnalyticsDashboard({
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
+      <PeakUsage
+        result={peakUsage}
+        startDate={peakStart}
+        endDate={peakEnd}
+        onStartDate={setPeakStart}
+        onEndDate={setPeakEnd}
+        onClear={() => { setPeakStart(''); setPeakEnd(''); }}
+        invalidRange={peakRangeInvalid}
+      />
       <SmartAlerts result={alerts} userKey={userKey} />
       <ElectricityHistory
         result={electricityHistory}
@@ -779,6 +915,7 @@ export default function AnalyticsDashboard({
         onEndDate={setHistoryEnd}
         onClear={() => { setHistoryStart(''); setHistoryEnd(''); }}
         invalidRange={historyRangeInvalid}
+        peakDates={peakDates}
       />
       <WaterHistory
         result={waterHistory}
@@ -788,6 +925,7 @@ export default function AnalyticsDashboard({
         onEndDate={setWaterEnd}
         onClear={() => { setWaterStart(''); setWaterEnd(''); }}
         invalidRange={waterRangeInvalid}
+        peakDates={peakDates}
       />
       <GasHistory
         result={gasHistory}
@@ -797,6 +935,7 @@ export default function AnalyticsDashboard({
         onEndDate={setGasEnd}
         onClear={() => { setGasStart(''); setGasEnd(''); }}
         invalidRange={gasRangeInvalid}
+        peakDates={peakDates}
       />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
@@ -825,7 +964,7 @@ export default function AnalyticsDashboard({
             </button>
           </div>
         </div>
-        <div aria-live="polite"><Records result={records} page={page} onPage={setPage} invalidRange={recordsRangeInvalid} /></div>
+        <div aria-live="polite"><Records result={records} page={page} onPage={setPage} invalidRange={recordsRangeInvalid} peakDates={peakDates} /></div>
       </section>
     </div>
   </section>;
