@@ -7,7 +7,7 @@ import router from '../src/routes/consumption.routes.js';
 import { Consumption } from '../src/models/consumption.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 
-test('POST /api/consumption', async t => {
+test('/api/consumption', async t => {
   const app = express();
   const id = new Types.ObjectId().toString();
   let signedIn = false;
@@ -31,10 +31,60 @@ test('POST /api/consumption', async t => {
     acknowledged: true, insertedId: doc._id,
   }));
   const input = { utility: 'electricity', quantity: 0, userId: new Types.ObjectId().toString() };
+  const get = (query = '') => fetch(`http://127.0.0.1:${address.port}/api/consumption?${query}`);
+  await t.test('GET requires authentication', async () => {
+    assert.equal((await get('userId=' + input.userId)).status, 401);
+  });
   await t.test('body cannot supply authentication', async () => {
     assert.equal((await post(input)).status, 401);
   });
   signedIn = true;
+  await t.test('GET rejects invalid filters, pagination and owner overrides', async () => {
+    for (const query of ['page=0', 'limit=101', 'page=1.5', 'limit=0', 'sort=asc', 'utility=internet',
+      'startDate=2026-02-30', 'startDate=2026-02-01&endDate=2026-01-31', 'search=a&search=b',
+      'user=' + input.userId, 'userId=' + input.userId]) {
+      assert.equal((await get(query)).status, 400, query);
+    }
+  });
+
+  await t.test('GET isolates both records and totals, including empty results', async t => {
+    const records = [{ user: new Types.ObjectId(id) }, { user: new Types.ObjectId(input.userId) }];
+    const match = (filter: { user?: Types.ObjectId }) =>
+      records.filter(record => !filter.user || record.user.equals(filter.user));
+    const find = t.mock.method(Consumption.collection, 'find', (filter: Parameters<typeof match>[0]) => ({
+      toArray: async () => match(filter),
+    }));
+    t.mock.method(Consumption.collection, 'countDocuments',
+      async (filter: Parameters<typeof match>[0]) => match(filter).length);
+    const response = await get();
+    assert.equal(response.status, 200);
+    const { data, pagination } = await response.json();
+    assert.deepEqual(data, [{ user: id }]);
+    assert.deepEqual(pagination, { page: 1, limit: 10, totalRecords: 1, totalPages: 1 });
+    assert.deepEqual(find.mock.calls[0].arguments[1]?.sort, { periodStart: -1, _id: -1 });
+    records.shift();
+    assert.deepEqual(await (await get()).json(), {
+      data: [], pagination: { page: 1, limit: 10, totalRecords: 0, totalPages: 0 },
+    });
+  });
+
+  await t.test('GET combines literal notes, utility, inclusive dates and stable oldest-first paging', async t => {
+    const find = t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => [] }));
+    const count = t.mock.method(Consumption.collection, 'countDocuments', async () => 201);
+    const response = await get('search=a.b&utility=gas&startDate=2026-01-01&endDate=2026-01-31&sort=oldest&page=2&limit=100');
+    assert.equal(response.status, 200);
+    const [filter, options] = find.mock.calls[0].arguments;
+    assert.deepEqual(filter, count.mock.calls[0].arguments[0]);
+    assert.deepEqual(filter, {
+      user: new Types.ObjectId(id), utility: 'gas', notes: /a\.b/i,
+      periodEnd: { $gte: new Date('2026-01-01') },
+      periodStart: { $lte: new Date('2026-01-31T23:59:59.999Z') },
+    });
+    assert.deepEqual(options?.sort, { periodStart: 1, _id: 1 });
+    assert.equal(options?.skip, 100);
+    assert.equal(options?.limit, 100);
+    assert.deepEqual((await response.json()).pagination, { page: 2, limit: 100, totalRecords: 201, totalPages: 3 });
+  });
   await t.test('rejects invalid input before insertion', async () => {
     for (const fields of [{ quantity: -1 }, { quantity: 'NaN' }, { quantity: null },
       { date: '2026-02-30' }, { utility: 'internet' }, { notes: [] }]) {
