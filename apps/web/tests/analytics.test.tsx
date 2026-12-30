@@ -4,14 +4,14 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   ConsumptionChart, ElectricityHistory, KpiCard, NotificationPreferencesPanel, Records,
-  SmartAlerts, UtilityComparison,
+  SmartAlerts, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
   defaultNotificationPreferences, loadAlerts, loadAnalytics, loadComparison,
   loadElectricityHistory, loadNotificationPreferences, loadRecords, loadSummary,
-  notificationPreferencesKey, saveNotificationPreferences,
+  loadWaterHistory, notificationPreferencesKey, saveNotificationPreferences,
   type AlertsData, type AnalyticsChart, type ComparisonData, type ElectricityHistoryData,
-  type NotificationPreferences, type RecordsPage,
+  type NotificationPreferences, type RecordsPage, type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -412,7 +412,8 @@ test('electricity usage history fetches filtered records, sorts latest first, to
   assert.ok(html.indexOf('Mar 10, 2026') < html.indexOf('Mar 2, 2026'));
 
   const emptyData: ElectricityHistoryData = {
-    records: [], totalKWh: 0, totalRecords: 0, startDate: '2026-03-01', endDate: '2026-03-05',
+    utility: 'electricity', unit: 'kWh', records: [], total: 0, totalKWh: 0, totalRecords: 0,
+    startDate: '2026-03-01', endDate: '2026-03-05',
   };
   assert.match(
     renderToStaticMarkup(
@@ -441,5 +442,67 @@ test('electricity usage history fetches filtered records, sorts latest first, to
       />,
     ),
     /Start date must not exceed end date/,
+  );
+});
+
+test('water usage history converts kL and L to litres, sorts latest first, totals L and handles empty state', async t => {
+  const payload: RecordsPage = {
+    data: [
+      {
+        _id: 'w1', utility: 'water', periodStart: '2026-03-03', periodEnd: '2026-03-03',
+        quantity: { $numberDecimal: '1.5' }, unit: 'kL', notes: 'Tank refill',
+      },
+      {
+        _id: 'w2', utility: 'water', periodStart: '2026-03-12', periodEnd: '2026-03-12',
+        quantity: 250, unit: 'L', notes: 'Garden meter',
+      },
+    ],
+    pagination: { totalRecords: 2, totalPages: 1 },
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+  const data = await loadWaterHistory(base, '2026-03-01', '2026-03-15', signal);
+
+  assert.equal(
+    requests.mock.calls[0].arguments[0],
+    base + 'api/consumption?sort=newest&limit=100&page=1&utility=water&startDate=2026-03-01&endDate=2026-03-15',
+  );
+  assert.equal(data.records[0]._id, 'w2');
+  assert.equal(data.records[0].displayQuantity, 250);
+  assert.equal(data.records[1]._id, 'w1');
+  assert.equal(data.records[1].displayQuantity, 1500);
+  assert.equal(data.total, 1750);
+
+  const html = renderToStaticMarkup(
+    <WaterHistory
+      result={{ data }}
+      startDate="2026-03-01"
+      endDate="2026-03-15"
+      onStartDate={() => {}}
+      onEndDate={() => {}}
+      onClear={() => {}}
+    />,
+  );
+  assert.match(html, /Water usage history/);
+  assert.match(html, /1,750 L/);
+  assert.match(html, /1,500 L/);
+  assert.match(html, /250 L/);
+  assert.ok(html.indexOf('Mar 12, 2026') < html.indexOf('Mar 3, 2026'));
+
+  const emptyWater: UtilityHistoryData = {
+    utility: 'water', unit: 'L', records: [], total: 0, totalKWh: 0, totalRecords: 0,
+    startDate: '2026-03-01', endDate: '2026-03-05',
+  };
+  assert.match(
+    renderToStaticMarkup(
+      <WaterHistory
+        result={{ data: emptyWater }}
+        startDate="2026-03-01"
+        endDate="2026-03-05"
+        onStartDate={() => {}}
+        onEndDate={() => {}}
+        onClear={() => {}}
+      />,
+    ),
+    /No water consumption records for this period/,
   );
 });
