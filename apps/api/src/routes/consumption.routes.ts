@@ -110,4 +110,76 @@ router.post('/', async (req: AuthRequest, res, next) => {
   }
 });
 
+// Compare Decimal128 values without rounding through JavaScript numbers.
+function decimalKey(value: mongoose.Types.Decimal128) {
+  const [mantissa, exponent = '0'] = value.toString().split('E');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  const significant = digits.replace(/0+$/, '');
+  return significant + 'E' + (Number(exponent) - fraction.length + digits.length - significant.length);
+}
+
+router.patch('/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      throw new AppError('Invalid consumption record ID.', 400);
+    }
+    const allowed = ['quantity', 'date', 'periodStart', 'periodEnd', 'notes'];
+    const fields = Object.keys(req.body ?? {});
+    if (!fields.length || fields.some(field => !allowed.includes(field))) {
+      throw new AppError('Provide only editable consumption fields.', 400);
+    }
+    const { quantity, date, periodStart, periodEnd, notes } = req.body;
+    if (date !== undefined && (periodStart !== undefined || periodEnd !== undefined)) {
+      throw new AppError('Use either date or period fields.', 400);
+    }
+    if (quantity !== undefined && typeof quantity !== 'number' && typeof quantity !== 'string') {
+      throw new AppError('A numeric quantity is required.', 400);
+    }
+    if (notes !== undefined && typeof notes !== 'string') {
+      throw new AppError('Notes must be text.', 400);
+    }
+
+    const record = await Consumption.findOne({ _id: id, user });
+    if (!record) throw new AppError('Consumption record not found.', 404);
+    const original = record.quantity;
+    if (quantity !== undefined) record.set('quantity', quantity);
+    if (notes !== undefined) record.notes = notes;
+    if (date !== undefined) record.periodStart = record.periodEnd = parseDate(date);
+    if (periodStart !== undefined) record.periodStart = parseDate(periodStart);
+    if (periodEnd !== undefined) record.periodEnd = parseDate(periodEnd);
+    if (record.periodStart > record.periodEnd) {
+      throw new AppError('Period end must be on or after the start.', 400);
+    }
+    await record.validate();
+    if (record.isModified('quantity') && decimalKey(original) === decimalKey(record.quantity)) {
+      record.quantity = original;
+      record.unmarkModified('quantity');
+    }
+    if (!record.isModified()) {
+      res.json({ message: 'Consumption record unchanged.', data: record });
+      return;
+    }
+
+    // Guard the write against concurrent changes to the validated period or owner.
+    record.$where = { user: record.user, updatedAt: record.updatedAt };
+    await record.save();
+    res.json({ message: 'Consumption updated successfully.', data: record });
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      return next(new AppError('Provide a finite, non-negative consumption quantity.', 400));
+    }
+    if (error instanceof mongoose.Error.DocumentNotFoundError) {
+      return next(new AppError('Record changed or removed. Reload and try again.', 409));
+    }
+    if (error instanceof Error && 'code' in error && error.code === 11000) {
+      return next(new AppError('Consumption already recorded for this utility and period.', 409));
+    }
+    next(error);
+  }
+});
+
 export default router;
