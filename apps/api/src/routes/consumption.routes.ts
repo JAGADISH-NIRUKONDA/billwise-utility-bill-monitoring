@@ -4,6 +4,7 @@ import { AppError } from '../middleware/errorHandler.js';
 import { Consumption, units } from '../models/consumption.js';
 import { weeklySeries, type AnalyticsGroup } from './consumption.weekly.js';
 import { monthlyRange, monthlySeries } from './consumption.monthly.js';
+import { yearlyRange, yearlySeries } from './consumption.yearly.js';
 
 const router = Router();
 type AuthRequest = Request & { user?: { id?: string } };
@@ -45,19 +46,25 @@ function waterLitres(quantity: number, unit: string) {
   return quantity * (unit === 'L' ? 1 : 1000);
 }
 
-router.get('/analytics/:interval(daily|weekly|monthly)', async (req: AuthRequest, res, next) => {
+router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
     const interval = String(req.params.interval).toLowerCase();
     const weekly = interval === 'weekly';
     const monthly = interval === 'monthly';
+    const yearly = interval === 'yearly';
     const { startDate, endDate, utility } = req.query;
     if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
       throw new AppError('Choose electricity, water or gas.', 400);
     }
     const day = 86400000;
     let start: Date, end: Date, baseline: Date;
-    if (monthly) {
+    if (yearly) {
+      if (startDate !== undefined || endDate !== undefined || req.query.year !== undefined) {
+        throw new AppError('Use startYear and endYear to filter yearly analytics.', 400);
+      }
+      ({ start, end, baseline } = yearlyRange(req.query.startYear, req.query.endYear));
+    } else if (monthly) {
       if (startDate !== undefined || endDate !== undefined) {
         throw new AppError('Use year to filter monthly analytics.', 400);
       }
@@ -82,7 +89,7 @@ router.get('/analytics/:interval(daily|weekly|monthly)', async (req: AuthRequest
     for (const record of records) {
       const utcDay = Math.floor(record.periodStart.getTime() / day);
       const span = Math.floor(record.periodEnd.getTime() / day) - utcDay + 1;
-      if (span < 1 || span > (monthly ? 31 : weekly ? 7 : 1)) continue;
+      if (span < 1 || span > (yearly ? 366 : monthly ? 31 : weekly ? 7 : 1)) continue;
       const index = utcDay - start.getTime() / day;
       const water = record.utility === 'water';
       const quantity = Number(record.quantity.toString());
@@ -107,8 +114,9 @@ router.get('/analytics/:interval(daily|weekly|monthly)', async (req: AuthRequest
       new Date(start.getTime() + i * day).toISOString().slice(0, 10));
     const series = [];
     for (const group of groups.values()) {
-      if (weekly || monthly) {
-        const result = monthly ? monthlySeries(group, start, days) : weeklySeries(group, start, days);
+      if (weekly || monthly || yearly) {
+        const buildSeries = yearly ? yearlySeries : monthly ? monthlySeries : weeklySeries;
+        const result = buildSeries(group, start, days);
         if (result) series.push(result);
         continue;
       }
