@@ -100,6 +100,11 @@ test('/api/consumption', async t => {
   await t.test('anomalies require authentication', async () => {
     assert.equal((await anomalies('userId=' + input.userId)).status, 401);
   });
+  const forecast = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/forecast?${query}`);
+  await t.test('forecast requires authentication even with a supplied user ID', async () => {
+    assert.equal((await forecast('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
   await t.test('trends reject invalid dates, reversed ranges and unsupported utilities', async () => {
     for (const query of ['startDate=2025-02-29', 'startDate=2024-02-01&endDate=2024-01-01', 'utility=internet']) {
@@ -111,6 +116,72 @@ test('/api/consumption', async t => {
     return { user: new Types.ObjectId(owner), utility: 'gas', unit, periodStart: date, periodEnd: date,
       quantity: Types.Decimal128.fromString(String(value)) };
   };
+  await t.test('forecast validates utility filters', async () => {
+    assert.equal((await forecast('utility=internet')).status, 400);
+    assert.equal((await forecast('utility=gas&utility=water')).status, 400);
+  });
+  await t.test('forecast isolates owners and uses 28 days for weekdays and 30 for comparison', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-01-31T15:00:00Z') });
+    const rows = Array.from({ length: 30 }, (_, i) =>
+      trendReading(i, i < 2 ? 30 : i % 7 === 3 ? 14 : 10));
+    rows.push(trendReading(29, 900, 'kg', input.userId));
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await forecast('utility=gas&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas',
+      periodStart: { $gte: new Date('2024-01-01'), $lt: new Date('2024-01-31') },
+    });
+    const { series } = (await response.json()).data;
+    const { recordedDays, sevenDay, thirtyDay } = series[0];
+    assert.equal(recordedDays, 28);
+    assert.deepEqual(sevenDay.points, thirtyDay.points.slice(0, 7));
+    assert.deepEqual(sevenDay.points[0], { date: '2024-02-01', predictedUsage: 14 });
+    assert.deepEqual(sevenDay.points[1], { date: '2024-02-02', predictedUsage: 10 });
+    assert.equal(sevenDay.total, 74);
+    assert.equal(sevenDay.previousTotal, 74);
+    assert.equal(sevenDay.trend, 'unchanged');
+    assert.equal(thirtyDay.points.length, 30);
+    assert.equal(thirtyDay.points[29].date, '2024-03-01');
+    assert.equal(thirtyDay.total, 320);
+    assert.equal(thirtyDay.previousTotal, 356);
+    assert.equal(thirtyDay.percentageChange, -10.11);
+    assert.equal(thirtyDay.trend, 'decreased');
+  });
+  await t.test('forecast uses sparse daily averages, excludes bills and requires seven days per unit', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-01-31T12:00:00Z') });
+    const rows = Array.from({ length: 7 }, (_, i) => trendReading(i * 8 % 28 + 2, i * 2));
+    rows.push(...Array.from({ length: 6 }, (_, i) => trendReading(i + 20, 10, 'm³')));
+    rows.push({ ...trendReading(26, 100, 'm³'), periodEnd: new Date('2024-01-29') });
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { series } = (await (await forecast()).json()).data;
+    assert.equal(series.length, 2);
+    const kg = series.find((item: { unit: string }) => item.unit === 'kg');
+    const volume = series.find((item: { unit: string }) => item.unit === 'm³');
+    assert.equal(kg.recordedDays, 7);
+    assert.equal(kg.sevenDay.total, 42);
+    assert.equal(kg.thirtyDay.total, 180);
+    assert.equal(kg.sevenDay.previousTotal, null);
+    assert.equal(kg.sevenDay.trend, null);
+    assert.equal(volume.recordedDays, 6);
+    assert.equal(volume.sevenDay, null);
+    assert.equal(volume.thirtyDay, null);
+    rows.length = 0;
+    assert.deepEqual((await (await forecast()).json()).data.series, []);
+  });
+  await t.test('forecast retains zero readings without dividing by a zero baseline', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-01-31T12:00:00Z') });
+    const rows = Array.from({ length: 28 }, (_, i) => trendReading(i + 2, i < 21 ? 8 : 0));
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { sevenDay, thirtyDay } = (await (await forecast()).json()).data.series[0];
+    assert.equal(sevenDay.total, 42);
+    assert.equal(sevenDay.previousTotal, 0);
+    assert.equal(sevenDay.percentageChange, null);
+    assert.equal(sevenDay.trend, 'increased');
+    assert.equal(thirtyDay.previousTotal, null);
+  });
   const anomalyRange = 'startDate=2024-01-08&endDate=2024-01-08';
   await t.test('anomalies validate severity, utility and dates', async () => {
     for (const query of ['severity=urgent', 'severity=low&severity=high', 'utility=internet',
