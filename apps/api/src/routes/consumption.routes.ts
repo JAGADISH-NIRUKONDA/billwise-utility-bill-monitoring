@@ -182,4 +182,24 @@ router.patch('/:id', async (req: AuthRequest, res, next) => {
   }
 });
 
+router.delete('/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) {
+      throw new AppError('Invalid consumption record ID.', 400);
+    }
+    if (req.body?.confirm !== true) {
+      throw new AppError('Set confirm to true to delete this consumption record.', 400);
+    }
+
+    const deleted = await Consumption.findOneAndDelete({ _id: id, user });
+    if (!deleted) throw new AppError('Consumption record not found.', 404);
+
+    res.status(200).json({ message: 'Consumption record deleted.', data: { id: deleted._id } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;
