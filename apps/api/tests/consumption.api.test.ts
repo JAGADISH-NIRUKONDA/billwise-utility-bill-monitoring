@@ -65,7 +65,71 @@ test('/api/consumption', async t => {
   await t.test('gas summary requires authentication even with a supplied user ID', async () => {
     assert.equal((await gas()).status, 401);
   });
+  const daily = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/daily?${query}`);
+  await t.test('daily analytics requires authentication', async () => {
+    assert.equal((await daily('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
+  await t.test('daily analytics rejects invalid filters and reversed dates', async () => {
+    for (const query of ['utility=internet', 'utility=gas&utility=water', 'startDate=2026-02-29',
+      'endDate=bad', 'startDate=2026-03-01&endDate=2026-02-28', 'startDate=1900-01-01&endDate=2026-01-01']) {
+      assert.equal((await daily(query)).status, 400, query);
+    }
+  });
+  await t.test('daily analytics scopes readings to the owner and compares consecutive UTC dates', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-03-05T23:59:00Z') });
+    const reading = (date: string, quantity: number, owner = id, end = date) => ({
+      user: new Types.ObjectId(owner), utility: 'electricity', unit: 'kWh',
+      periodStart: new Date(date), periodEnd: new Date(end), quantity: Types.Decimal128.fromString(String(quantity)),
+    });
+    const rows = [
+      reading('2024-03-03', 5), reading('2024-02-27', 2), reading('2024-02-28', 3),
+      reading('2024-02-29', 0), reading('2024-03-01', 1), reading('2024-03-04', 50, input.userId),
+      reading('2024-03-02', 100, id, '2024-03-05'),
+    ];
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await daily('utility=electricity&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'electricity',
+      periodStart: { $gte: new Date('2024-02-27'), $lt: new Date('2024-03-06') },
+    });
+    const { series } = (await response.json()).data;
+    assert.equal(series.length, 1);
+    assert.deepEqual(series[0].points, [
+      { date: '2024-02-28', total: 3, percentageChange: 50 },
+      { date: '2024-02-29', total: 0, percentageChange: -100 },
+      { date: '2024-03-01', total: 1, percentageChange: null },
+      { date: '2024-03-02', total: null, percentageChange: null },
+      { date: '2024-03-03', total: 5, percentageChange: null },
+      { date: '2024-03-04', total: null, percentageChange: null },
+      { date: '2024-03-05', total: null, percentageChange: null },
+    ]);
+    assert.deepEqual(series[0].highestDay, { date: '2024-03-03', total: 5 });
+    assert.deepEqual(series[0].lowestDay, { date: '2024-02-29', total: 0 });
+  });
+  await t.test('daily series group compatible water quantities and separate utilities and gas units', async t => {
+    const row = (utility: string, unit: string, quantity: number, date = '2026-01-01') => ({
+      utility, unit, quantity, periodStart: new Date(date), periodEnd: new Date(date),
+    });
+    const rows = [row('water', 'L', 5), row('water', 'kL', 0.2), row('gas', 'kg', 2),
+      row('gas', 'm³', 3), row('gas', 'kWh', 4), row('electricity', 'kWh', 6)];
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const query = 'startDate=2026-01-01&endDate=2026-01-01';
+    const { series } = (await (await daily(query)).json()).data;
+    const totals: Record<string, number> = {};
+    for (const item of series) {
+      assert.equal(item.points.length, 1);
+      totals[item.utility + ':' + item.unit] = item.points[0].total;
+    }
+    assert.deepEqual(totals, { 'water:L': 205, 'gas:kg': 2, 'gas:m³': 3, 'gas:kWh': 4, 'electricity:kWh': 6 });
+    rows.length = 0;
+    rows.push(row('water', 'L', 9, '2025-12-31'));
+    assert.deepEqual((await (await daily(query)).json()).data.series, []);
+  });
   await t.test('gas isolates owners, units, overlaps and equivalent month windows', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-15T12:00:00Z') });
     const reading = (date: string, unit: string, quantity: string, end = date, owner = id) => ({

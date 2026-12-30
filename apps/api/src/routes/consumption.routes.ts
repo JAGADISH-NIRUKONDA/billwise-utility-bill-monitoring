@@ -39,6 +39,73 @@ function monthWindows(now = new Date()) {
   };
 }
 
+function waterLitres(quantity: number, unit: string) {
+  return quantity * (unit === 'L' ? 1 : 1000);
+}
+
+router.get('/analytics/daily', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { startDate, endDate, utility } = req.query;
+    if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
+      throw new AppError('Choose electricity, water or gas.', 400);
+    }
+    const day = 86400000;
+    const end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
+    const start = startDate === undefined ? new Date(end.getTime() - 6 * day) : parseDate(startDate);
+    const days = (end.getTime() - start.getTime()) / day + 1;
+    if (days < 1) throw new AppError('Start date must not exceed end date.', 400);
+    // Bound the number of explicit missing points allocated per chart.
+    if (days > 3660) throw new AppError('Request at most 3660 days per chart.', 400);
+
+    const records = await Consumption.find({
+      user, ...(utility && { utility }),
+      periodStart: { $gte: new Date(start.getTime() - day), $lt: new Date(end.getTime() + day) },
+    }).select('periodStart periodEnd utility unit quantity').lean();
+
+    const groups = new Map<string, { utility: string; unit: string; totals: Map<number, number> }>();
+    for (const record of records) {
+      const utcDay = Math.floor(record.periodStart.getTime() / day);
+      if (utcDay !== Math.floor(record.periodEnd.getTime() / day)) continue;
+      const index = utcDay - start.getTime() / day;
+      const water = record.utility === 'water';
+      const quantity = Number(record.quantity.toString());
+      const value = water ? waterLitres(quantity, record.unit) : quantity;
+      if (!Number.isFinite(value) || value < 0) continue;
+      const unit = water ? 'L' : record.unit;
+      const key = record.utility + ':' + unit;
+      const group = groups.get(key) ?? { utility: record.utility, unit, totals: new Map<number, number>() };
+      group.totals.set(index, (group.totals.get(index) ?? 0) + value);
+      groups.set(key, group);
+    }
+
+    const dates = Array.from({ length: days }, (_, i) =>
+      new Date(start.getTime() + i * day).toISOString().slice(0, 10));
+    const series = [];
+    for (const { utility, unit, totals } of groups.values()) {
+      // Index -1 is only a comparison baseline, never a chart point.
+      if (totals.size === 1 && totals.has(-1)) continue;
+      type Peak = { date: string; total: number };
+      let highestDay: Peak | null = null;
+      let lowestDay: Peak | null = null;
+      const points = dates.map((date, index) => {
+        const value = totals.get(index);
+        if (value === undefined) return { date, total: null, percentageChange: null };
+        const total = Number(value.toPrecision(15));
+        if (!highestDay || total > highestDay.total) highestDay = { date, total };
+        if (!lowestDay || total < lowestDay.total) lowestDay = { date, total };
+        const previous = totals.get(index - 1);
+        const percentageChange = previous ? Number(((total - previous) / previous * 100).toFixed(2)) : null;
+        return { date, total, percentageChange };
+      });
+      series.push({ utility, unit, points, highestDay, lowestDay });
+    }
+    res.json({ data: { startDate: dates[0], endDate: dates[days - 1], series } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/gas/summary', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
@@ -110,7 +177,7 @@ router.get('/water/summary', async (req: AuthRequest, res, next) => {
       const end = record.periodEnd.toISOString().slice(0, 10);
       const isCurrent = record.periodStart >= currentStart;
       // Both kL and m³ represent 1,000 litres.
-      const litres = round(Number(record.quantity.toString()) * (record.unit === 'L' ? 1 : 1000));
+      const litres = round(waterLitres(Number(record.quantity.toString()), record.unit));
       if (!Number.isFinite(litres) || litres < 0 || end < start) continue;
       if (isCurrent && start === end && (!highestDay || litres > highestDay.litres)) {
         highestDay = { date: start, litres };
