@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
+import AnalyticsDashboard, {
   ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, KpiCard,
   NotificationPreferencesPanel, Records, SmartAlerts, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
-  defaultNotificationPreferences, importConsumptionCsv, loadAlerts, loadAnalytics, loadComparison,
+  buildConsumptionCsv, consumptionExportFilename, defaultNotificationPreferences, escapeCsvCell,
+  exportConsumptionCsv, importConsumptionCsv, loadAlerts, loadAnalytics, loadComparison,
   loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
   loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv, saveNotificationPreferences,
   type AlertsData, type AnalyticsChart, type ComparisonData, type CsvImportResult,
@@ -617,4 +618,69 @@ test('csv consumption import validates rows, prevents duplicates, saves valid re
   assert.match(html, /2 imported/);
   assert.match(html, /2 skipped/);
   assert.match(html, /4 failed/);
+});
+
+test('csv consumption export respects filters, escapes cells, prevents formula injection and disables on empty data', async t => {
+  assert.equal(escapeCsvCell('=CMD("calc")'), '"\'=CMD(""calc"")"');
+  assert.equal(escapeCsvCell('+1+1'), "'+1+1");
+  assert.equal(escapeCsvCell('-1+1'), "'-1+1");
+  assert.equal(escapeCsvCell('@SUM(A1)'), "'@SUM(A1)");
+  assert.equal(escapeCsvCell('\t=1'), "'\t=1");
+  assert.equal(escapeCsvCell('Main, meter'), '"Main, meter"');
+  assert.equal(escapeCsvCell(12.5), '12.5');
+
+  const csv = buildConsumptionCsv([
+    {
+      _id: '1', utility: 'electricity', periodStart: '2026-03-10', periodEnd: '2026-03-10',
+      quantity: { $numberDecimal: '18.5' }, unit: 'kWh', notes: '=1+1, peak',
+    },
+    {
+      _id: '2', utility: 'water', periodStart: '2026-03-09', periodEnd: '2026-03-09',
+      quantity: 250, unit: 'L', notes: 'Garden',
+    },
+    {
+      _id: '3', utility: 'gas', periodStart: '2026-03-08', periodEnd: '2026-03-08',
+      quantity: 4.2, unit: 'm³', notes: '',
+    },
+  ]);
+  assert.match(csv, /^Date,Utility Type,Consumption Value,Unit,Notes\r\n/);
+  assert.match(csv, /2026-03-10,electricity,18\.5,kWh,"'=1\+1, peak"/);
+  assert.match(csv, /2026-03-09,water,250,L,Garden/);
+  assert.match(csv, /2026-03-08,gas,4\.2,m³,$/);
+
+  assert.equal(
+    consumptionExportFilename('water', new Date('2026-03-15T10:00:00Z')),
+    'billwise-consumption-water-2026-03-15.csv',
+  );
+
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    data: [{
+      _id: '1', utility: 'gas', periodStart: '2026-03-05', periodEnd: '2026-03-05',
+      quantity: 6, unit: 'kg', notes: 'Refill',
+    }],
+    pagination: { totalRecords: 1, totalPages: 1 },
+  }));
+  const exported = await exportConsumptionCsv(base, 'gas', 'Refill', '2026-03-01', '2026-03-15', signal);
+  assert.equal(
+    requests.mock.calls[0].arguments[0],
+    base + 'api/consumption?sort=newest&limit=100&page=1&utility=gas&search=Refill&startDate=2026-03-01&endDate=2026-03-15',
+  );
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+  assert.equal(exported.count, 1);
+  assert.match(exported.filename, /^billwise-consumption-gas-\d{4}-\d{2}-\d{2}\.csv$/);
+
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    length: 0, clear: () => {}, getItem: () => null, key: () => null, removeItem: () => {}, setItem: () => {},
+  };
+  try {
+    const dashboardHtml = renderToStaticMarkup(<AnalyticsDashboard apiBase={base} search="" />);
+    assert.match(dashboardHtml, /<button type="button" disabled="">.*Export CSV<\/button>/);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });

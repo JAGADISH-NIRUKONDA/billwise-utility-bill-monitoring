@@ -115,6 +115,7 @@
 .an-count-skip { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
 .an-count-fail { color: var(--gas); background: color-mix(in srgb, var(--gas) 12%, transparent); }
 .an-import-banner button { min-height: 30px; padding: 6px; }
+.an-records-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }
@@ -208,6 +209,7 @@
   .an-card { padding: 18px; }
   .an-total { margin-top: 10px; }
   .an-avg { margin-top: 12px; padding-top: 12px; }
+  .an-records-controls { width: 100%; }
   .an-records .an-head .an-filters { width: 100%; display: grid; grid-template-columns: repeat(4,1fr); }
   .an-chart-controls { width: 100%; }
   .an-chart-controls .an-filters { width: 100%; display: grid; grid-template-columns: repeat(3,1fr); }
