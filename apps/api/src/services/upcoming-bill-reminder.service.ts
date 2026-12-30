@@ -5,16 +5,20 @@ import { createAlert, isDuplicateAlert } from './alert.service.js';
 const priorities = new Map<number, AlertPriority>([[7, 'LOW'], [3, 'MEDIUM'], [1, 'HIGH']]);
 const day = 86400000;
 
-/** Run once per local calendar day. Safe to retry after a partial run. */
-export async function runUpcomingBillReminders(now = new Date(), timeZone = process.env.TZ || undefined) {
+export function billCalendar(timeZone = process.env.TZ || undefined) {
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
   });
   // Compare local calendar dates on a UTC scale so DST cannot shift a milestone.
-  function calendarDay(date: Date) {
+  return function calendarDay(date: Date) {
     const parts = Object.fromEntries(formatter.formatToParts(date).map(p => [p.type, p.value]));
     return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
-  }
+  };
+}
+
+/** Run once per local calendar day. Safe to retry after a partial run. */
+export async function runUpcomingBillReminders(now = new Date(), timeZone = process.env.TZ || undefined) {
+  const calendarDay = billCalendar(timeZone);
   const today = calendarDay(now);
   // Include both timezone edges, then check exact local dates below.
   const bills = await Bill.find({
