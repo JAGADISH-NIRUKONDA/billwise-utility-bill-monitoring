@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { connectDatabase } from './config/db.js';
 import { validateEnv } from './config/env.js';
+import consumptionRouter from './routes/consumption.routes.js';
 import utilityAccountsRouter from './routes/utilityAccounts.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
@@ -24,6 +25,7 @@ async function start(): Promise<void> {
       });
     });
 
+    app.use('/api/consumption', consumptionRouter);
     app.use(notFoundHandler);
     app.use(errorHandler);
 
