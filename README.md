@@ -74,3 +74,10 @@ npm run build
 - `POST /api/analytics/sync-alerts` — Executes the idempotent cross-module integration workflow: anomaly detection to alert priority management and notification center, forecast preventive alerts, goal/budget threshold alerts, and 1/3/5/7-day upcoming bill reminders.
 - `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/bulk` — Authenticated In-App Notification Center APIs.
 - `GET /api/reminders`, `POST /api/reminders`, `POST /api/reminders/run-due` — Authenticated Reminder Scheduling Engine APIs.
+
+## Utility Budget & Cost Optimization
+
+- `GET /api/budgets`, `POST /api/budgets`, `PUT/PATCH /api/budgets/:id`, `DELETE /api/budgets/:id` — Authenticated owner-scoped monthly/yearly utility budget CRUD supporting separate electricity, water, and gas allocations and `month` (`YYYY-MM`) windows.
+- `GET /api/budgets/:id/utilization` — Computes real utility spending, remaining budget, utilization percentage, projected month-end spend, and 50/75/90/100% threshold warnings.
+- `GET /api/budgets/dashboard?month=YYYY-MM&utility=all|electricity|water|gas` — Aggregates monthly budget summaries, per-utility breakdowns, projected overrun detection, 6-month historical performance with month-over-month savings, cost optimization recommendations, and threshold warnings.
+- `POST /api/budgets/alerts/sync` — Synchronizes deduplicated 50%, 75%, 90%, and 100% budget utilization alerts and notifications.

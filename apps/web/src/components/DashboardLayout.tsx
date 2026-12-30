@@ -4,9 +4,11 @@ import AnalyticsDashboard from './AnalyticsDashboard';
 import { NotificationBell } from './NotificationBell';
 import { NotificationCenter } from './NotificationCenter';
 import { ReminderManagement } from './ReminderManagement';
+import { UtilityBudgetOptimizationDashboard } from './UtilityBudgetOptimizationDashboard';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './advancedAnalytics.css';
+import './budgetOptimization.css';
 import './smartInsights.css';
 import './notifications.css';
 import './reminders.css';
@@ -14,6 +16,7 @@ import './reminders.css';
 const NAV_ITEMS = [
   'Overview',
   'Analytics',
+  'Budgets',
   'Notifications',
   'Reminders',
   'User Management',
@@ -191,6 +194,8 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
               userKey={adminEmail}
               onNavigateTab={setActiveNav}
             />
+          ) : activeNav === 'Budgets' ? (
+            <UtilityBudgetOptimizationDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Notifications' ? (
             <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Reminders' ? (
