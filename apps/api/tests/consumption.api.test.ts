@@ -70,7 +70,88 @@ test('/api/consumption', async t => {
   await t.test('daily analytics requires authentication', async () => {
     assert.equal((await daily('userId=' + input.userId)).status, 401);
   });
+  const weekly = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/weekly?${query}`);
+  await t.test('weekly analytics requires authentication', async () => {
+    assert.equal((await weekly('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
+  await t.test('weekly analytics validates dates and utility', async () => {
+    for (const query of ['utility=internet', 'startDate=2026-02-29', 'startDate=2026-05-02&endDate=2026-05-01']) {
+      assert.equal((await weekly(query)).status, 400);
+    }
+  });
+  await t.test('weekly analytics isolates owners and compares the same days across eight calendar weeks', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-07T19:00:00Z') });
+    const reading = (date: string, quantity: number, owner = id) => ({
+      user: new Types.ObjectId(owner), utility: 'electricity', unit: 'kWh',
+      periodStart: new Date(date), periodEnd: new Date(date), quantity: Types.Decimal128.fromString(String(quantity)),
+    });
+    const rows = [
+      reading('2026-01-07', 4), reading('2026-01-05', 2), reading('2026-01-06', 100, input.userId),
+      ...Array.from({ length: 14 }, (_, i) => reading(new Date(Date.UTC(2025, 11, 22 + i))
+        .toISOString().slice(0, 10), i < 7 ? 1 : i < 12 ? 2 : 5)),
+    ];
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await weekly('utility=electricity&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'electricity',
+      periodStart: { $gte: new Date('2025-11-10'), $lt: new Date('2026-01-08') },
+    });
+    const { startDate, endDate, series } = (await response.json()).data;
+    assert.equal(startDate, '2025-11-17');
+    assert.equal(endDate, '2026-01-07');
+    const { points, highestWeek, lowestWeek } = series[0];
+    assert.equal(points.length, 8);
+    assert.equal(points[0].total, null);
+    assert.equal(points[0].averageDaily, null);
+    assert.deepEqual(highestWeek, { weekStart: '2025-12-29', total: 20 });
+    assert.deepEqual(lowestWeek, { weekStart: '2025-12-22', total: 7 });
+    assert.equal(points[6].complete, true);
+    assert.deepEqual(points[6].weekday, { recordedDays: 5, total: 10, averageDaily: 2 });
+    assert.deepEqual(points[6].weekend, { recordedDays: 2, total: 10, averageDaily: 5 });
+    assert.equal(points[7].complete, false);
+    assert.equal(points[7].coveredDays, 2);
+    assert.equal(points[7].averageDaily, 3);
+    assert.equal(points[7].previousComparableTotal, 4);
+    assert.equal(points[7].percentageChange, 50);
+    assert.equal(points[7].trend, 'increase');
+  });
+  await t.test('weekly totals respect date clips, unit boundaries, bills and zero baselines', async t => {
+    const row = (date: string, unit: string, quantity: number, end = date) => ({
+      utility: unit === 'kg' || unit === 'm³' ? 'gas' : 'water', unit, quantity,
+      periodStart: new Date(date), periodEnd: new Date(end),
+    });
+    const rows = [
+      row('2026-01-02', 'kg', 0), row('2026-01-09', 'kg', 2), row('2026-01-10', 'm³', 0),
+      row('2026-01-09', 'kL', 1, '2026-01-10'), row('2026-01-10', 'L', 250),
+      row('2026-01-11', 'L', 900, '2026-01-12'),
+    ];
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const query = 'startDate=2026-01-09&endDate=2026-01-12';
+    const { series } = (await (await weekly(query)).json()).data;
+    assert.equal(series.length, 3);
+    const byUnit = new Map<string, typeof series[number]>();
+    for (const item of series) byUnit.set(item.unit, item);
+    const kg = byUnit.get('kg').points[0];
+    assert.equal(kg.percentageChange, null);
+    assert.equal(kg.trend, 'increase');
+    assert.equal(byUnit.get('m³').points[0].total, 0);
+    assert.equal(byUnit.get('m³').points[0].trend, null);
+    const water = byUnit.get('L');
+    assert.equal(water.highestWeek, null);
+    assert.equal(water.lowestWeek, null);
+    assert.equal(water.points[0].total, 1000);
+    assert.equal(water.points[0].averageDaily, 500);
+    assert.equal(water.points[0].weekday.total, null);
+    assert.equal(water.points[0].weekend.total, 250);
+    assert.equal(water.points[1].total, null);
+    rows.length = 0;
+    assert.deepEqual((await (await weekly(query)).json()).data.series, []);
+  });
   await t.test('daily analytics rejects invalid filters and reversed dates', async () => {
     for (const query of ['utility=internet', 'utility=gas&utility=water', 'startDate=2026-02-29',
       'endDate=bad', 'startDate=2026-03-01&endDate=2026-02-28', 'startDate=1900-01-01&endDate=2026-01-01']) {

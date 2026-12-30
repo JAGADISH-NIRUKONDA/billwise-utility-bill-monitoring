@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { Consumption, units } from '../models/consumption.js';
+import { weeklySeries, type AnalyticsGroup } from './consumption.weekly.js';
 
 const router = Router();
 type AuthRequest = Request & { user?: { id?: string } };
@@ -43,16 +44,18 @@ function waterLitres(quantity: number, unit: string) {
   return quantity * (unit === 'L' ? 1 : 1000);
 }
 
-router.get('/analytics/daily', async (req: AuthRequest, res, next) => {
+router.get('/analytics/:interval(daily|weekly)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
+    const weekly = String(req.params.interval).toLowerCase() === 'weekly';
     const { startDate, endDate, utility } = req.query;
     if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
       throw new AppError('Choose electricity, water or gas.', 400);
     }
     const day = 86400000;
     const end = parseDate(endDate === undefined ? new Date().toISOString().slice(0, 10) : endDate);
-    const start = startDate === undefined ? new Date(end.getTime() - 6 * day) : parseDate(startDate);
+    const lookback = weekly ? 49 + (end.getUTCDay() + 6) % 7 : 6;
+    const start = startDate === undefined ? new Date(end.getTime() - lookback * day) : parseDate(startDate);
     const days = (end.getTime() - start.getTime()) / day + 1;
     if (days < 1) throw new AppError('Start date must not exceed end date.', 400);
     // Bound the number of explicit missing points allocated per chart.
@@ -60,13 +63,14 @@ router.get('/analytics/daily', async (req: AuthRequest, res, next) => {
 
     const records = await Consumption.find({
       user, ...(utility && { utility }),
-      periodStart: { $gte: new Date(start.getTime() - day), $lt: new Date(end.getTime() + day) },
+      periodStart: { $gte: new Date(start.getTime() - (weekly ? 7 : 1) * day), $lt: new Date(end.getTime() + day) },
     }).select('periodStart periodEnd utility unit quantity').lean();
 
-    const groups = new Map<string, { utility: string; unit: string; totals: Map<number, number> }>();
+    const groups = new Map<string, AnalyticsGroup>();
     for (const record of records) {
       const utcDay = Math.floor(record.periodStart.getTime() / day);
-      if (utcDay !== Math.floor(record.periodEnd.getTime() / day)) continue;
+      const span = Math.floor(record.periodEnd.getTime() / day) - utcDay + 1;
+      if (span < 1 || span > (weekly ? 7 : 1)) continue;
       const index = utcDay - start.getTime() / day;
       const water = record.utility === 'water';
       const quantity = Number(record.quantity.toString());
@@ -74,15 +78,29 @@ router.get('/analytics/daily', async (req: AuthRequest, res, next) => {
       if (!Number.isFinite(value) || value < 0) continue;
       const unit = water ? 'L' : record.unit;
       const key = record.utility + ':' + unit;
-      const group = groups.get(key) ?? { utility: record.utility, unit, totals: new Map<number, number>() };
-      group.totals.set(index, (group.totals.get(index) ?? 0) + value);
+      const group: AnalyticsGroup = groups.get(key) ?? {
+        utility: record.utility, unit, totals: new Map(), bills: new Map(),
+      };
+      if (span === 1) {
+        group.totals.set(index, (group.totals.get(index) ?? 0) + value);
+      } else {
+        const bills = group.bills.get(index) ?? [];
+        bills.push({ span, value });
+        group.bills.set(index, bills);
+      }
       groups.set(key, group);
     }
 
     const dates = Array.from({ length: days }, (_, i) =>
       new Date(start.getTime() + i * day).toISOString().slice(0, 10));
     const series = [];
-    for (const { utility, unit, totals } of groups.values()) {
+    for (const group of groups.values()) {
+      if (weekly) {
+        const result = weeklySeries(group, start, days);
+        if (result) series.push(result);
+        continue;
+      }
+      const { utility, unit, totals } = group;
       // Index -1 is only a comparison baseline, never a chart point.
       if (totals.size === 1 && totals.has(-1)) continue;
       type Peak = { date: string; total: number };
