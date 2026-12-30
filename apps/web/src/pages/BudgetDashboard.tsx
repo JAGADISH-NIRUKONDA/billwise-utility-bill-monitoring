@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import BudgetCardMenu from '../components/BudgetCardMenu';
 import BudgetProgressBar from '../components/BudgetProgressBar';
 import {
   createBudget,
@@ -474,15 +475,23 @@ export default function BudgetDashboard() {
                           {toDateInputValue(budget.endDate)}
                         </p>
                       </div>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${
-                          budget.isActive
-                            ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
-                            : 'bg-slate-600/20 text-slate-300 ring-slate-500/30'
-                        }`}
-                      >
-                        {budget.isActive ? 'Active' : 'Inactive'}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${
+                            budget.isActive
+                              ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
+                              : 'bg-slate-600/20 text-slate-300 ring-slate-500/30'
+                          }`}
+                        >
+                          {budget.isActive ? 'Active' : 'Inactive'}
+                        </span>
+                        <BudgetCardMenu
+                          budgetName={budget.name}
+                          onView={() => openEditModal(budget)}
+                          onEdit={() => openEditModal(budget)}
+                          onDelete={() => void handleDelete(budget)}
+                        />
+                      </div>
                     </div>
 
                     {warning && (
