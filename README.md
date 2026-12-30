@@ -81,3 +81,11 @@ npm run build
 - `GET /api/budgets/:id/utilization` — Computes real utility spending, remaining budget, utilization percentage, projected month-end spend, and 50/75/90/100% threshold warnings.
 - `GET /api/budgets/dashboard?month=YYYY-MM&utility=all|electricity|water|gas` — Aggregates monthly budget summaries, per-utility breakdowns, projected overrun detection, 6-month historical performance with month-over-month savings, cost optimization recommendations, and threshold warnings.
 - `POST /api/budgets/alerts/sync` — Synchronizes deduplicated 50%, 75%, 90%, and 100% budget utilization alerts and notifications.
+
+## Carbon Footprint & Sustainability
+
+- `GET /api/carbon/dashboard?interval=daily|weekly|monthly|yearly&utility=all|electricity|water|gas&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&region=...` — Calculates factor-backed estimated carbon emissions (`kg CO2e`), clearly labeling unavailable calculations when no emission factor is configured, along with monthly impact summaries, reduction history, sustainability goals, and recommendations.
+- `GET /api/carbon/breakdown`, `GET /api/carbon/export?format=csv|json` — Utility-wise carbon emission breakdown and downloadable CSV/JSON sustainability reports.
+- `GET /api/carbon/factors`, `POST /api/carbon/factors`, `DELETE /api/carbon/factors/:id` — Configurable emission factors with source, region, unit, and effective date.
+- `GET /api/carbon/goals`, `POST /api/carbon/goals`, `PATCH /api/carbon/goals/:id`, `DELETE /api/carbon/goals/:id` — Authenticated sustainability goal creation, editing, and tracking.
+- `POST /api/carbon/alerts/sync` — Generates deduplicated threshold alerts and notifications when calculated carbon emissions exceed goal limits.
