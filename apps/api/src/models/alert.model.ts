@@ -18,6 +18,7 @@ const alertSchema = new Schema(
     isRead: { type: Boolean, default: false, required: true },
     readAt: { type: Date },
     expiresAt: { type: Date },
+    supersededAt: { type: Date, select: false },
     billId: { type: Schema.Types.ObjectId, ref: 'Bill' },
     consumptionId: { type: Schema.Types.ObjectId, ref: 'Consumption' },
   },
@@ -26,6 +27,11 @@ const alertSchema = new Schema(
 
 alertSchema.index({ userId: 1, createdAt: -1 });
 alertSchema.index({ userId: 1, isRead: 1, createdAt: -1 });
+// An expired alert releases its unique slot when an equivalent alert is requested.
+alertSchema.index(
+  { userId: 1, category: 1, priority: 1, billId: 1, consumptionId: 1, title: 1, message: 1 },
+  { unique: true, partialFilterExpression: { supersededAt: null }, name: 'unique_active_alert' }
+);
 
 export type IAlert = InferSchemaType<typeof alertSchema>;
 export const Alert: Model<IAlert> =

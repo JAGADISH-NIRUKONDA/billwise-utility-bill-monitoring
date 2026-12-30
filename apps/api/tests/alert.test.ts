@@ -59,6 +59,9 @@ test('timestamps are set on save and indexes cover owner and read-status queries
   const alert = await new Alert(valid).save();
   assert.ok(alert.createdAt instanceof Date);
   assert.ok(alert.updatedAt instanceof Date);
-  const keys = Alert.schema.indexes().map(([fields]) => fields);
+  const keys = Alert.schema.indexes().filter(([, options]) => !options.unique).map(([fields]) => fields);
   assert.deepEqual(keys, [{ userId: 1, createdAt: -1 }, { userId: 1, isRead: 1, createdAt: -1 }]);
+  const unique = Alert.schema.indexes().find(([, options]) => options.unique);
+  assert.deepEqual(unique?.[0], { userId: 1, category: 1, priority: 1, billId: 1, consumptionId: 1, title: 1, message: 1 });
+  assert.deepEqual(unique?.[1].partialFilterExpression, { supersededAt: null });
 });
