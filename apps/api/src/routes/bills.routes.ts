@@ -572,4 +572,109 @@ router.patch('/:id/status', async (req: AuthRequest, res: Response) => {
   }
 });
 
+const ALLOWED_DOCUMENT_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+/**
+ * POST /api/bills/:id/document
+ * Attaches or replaces a bill document (URL or base64 data URI metadata).
+ */
+router.post('/:id/document', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const { url, filename, mimeType, sizeBytes } = req.body ?? {};
+    if (typeof url !== 'string' || !url.trim()) {
+      res.status(400).json({ error: 'Document url is required.' });
+      return;
+    }
+    if (typeof filename !== 'string' || !filename.trim()) {
+      res.status(400).json({ error: 'Document filename is required.' });
+      return;
+    }
+    if (mimeType !== undefined && !ALLOWED_DOCUMENT_MIME_TYPES.has(String(mimeType).toLowerCase())) {
+      res.status(400).json({
+        error: `mimeType must be one of: ${Array.from(ALLOWED_DOCUMENT_MIME_TYPES).join(', ')}.`,
+      });
+      return;
+    }
+    if (sizeBytes !== undefined && (typeof sizeBytes !== 'number' || sizeBytes < 0 || sizeBytes > MAX_DOCUMENT_SIZE_BYTES)) {
+      res.status(400).json({ error: 'Document size must not exceed 10 MB.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const bill = await Bill.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          document: {
+            url: url.trim(),
+            filename: filename.trim(),
+            mimeType: mimeType ? String(mimeType).toLowerCase() : undefined,
+            sizeBytes,
+            uploadedAt: new Date(),
+          },
+        },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!bill) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    res.status(200).json({ data: bill });
+  } catch (error: unknown) {
+    console.error('Failed to upload bill document:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to upload bill document.' });
+  }
+});
+
+/**
+ * DELETE /api/bills/:id/document
+ * Removes the attached document from a bill.
+ */
+router.delete('/:id/document', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const bill = await Bill.findOneAndUpdate(filter, { $unset: { document: 1 } }, { new: true });
+    if (!bill) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    res.status(200).json({ message: 'Bill document removed.', data: bill });
+  } catch (error: unknown) {
+    console.error('Failed to remove bill document:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to remove bill document.' });
+  }
+});
+
 export default router;
