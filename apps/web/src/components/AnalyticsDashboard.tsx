@@ -4,10 +4,14 @@ import {
   ArrowDownRight, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert,
   Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Zap,
 } from 'lucide-react';
-import { loadRecords, loadSummary, utilities, type Filter, type Metric, type RecordsPage, type Utility } from './analyticsApi';
+import {
+  intervals, loadAnalytics, loadRecords, loadSummary, utilities,
+  type AnalyticsChart, type ChartInterval, type Filter, type Metric, type RecordsPage, type Utility,
+} from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
 const labels = { electricity: 'Electricity', water: 'Water', gas: 'Gas', all: 'All utilities' };
+const intervalLabels: Record<ChartInterval, string> = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
 const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const date = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -88,6 +92,142 @@ function Skeleton() {
   return <div className="an-loading" role="status"><span className="sr-only">Loading usage</span><i /><i /><i /></div>;
 }
 
+export function ConsumptionChart({
+  result, utility, interval, onUtility, onInterval, defaultHoveredIndex = null,
+}: {
+  result: Resource<AnalyticsChart>;
+  utility: Utility;
+  interval: ChartInterval;
+  onUtility: (utility: Utility) => void;
+  onInterval: (interval: ChartInterval) => void;
+  defaultHoveredIndex?: number | null;
+}) {
+  const [unitIndex, setUnitIndex] = useState(0);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(defaultHoveredIndex);
+  useEffect(() => { setUnitIndex(0); setHoveredIndex(defaultHoveredIndex); }, [utility, interval, result.data, defaultHoveredIndex]);
+
+  const seriesList = result.data?.series ?? [];
+  const activeSeries = seriesList[unitIndex] ?? seriesList[0];
+  const points = activeSeries?.points ?? [];
+  const hasValues = points.some(point => point.total !== null);
+
+  const width = 720;
+  const height = 220;
+  const padLeft = 56;
+  const padRight = 18;
+  const padTop = 18;
+  const padBottom = 34;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+  const maxVal = points.reduce((max, p) => (p.total !== null && p.total > max ? p.total : max), 0);
+  const scaleMax = maxVal > 0 ? maxVal : 1;
+  const colW = points.length ? plotW / points.length : plotW;
+  const barW = Math.min(38, Math.max(12, colW * 0.56));
+  const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] : undefined;
+  const tooltipPct = hoveredIndex !== null && points.length ? ((hoveredIndex + 0.5) / points.length) * 100 : 50;
+  const tooltipAlign = hoveredIndex === null || points.length <= 2 ? 'center'
+    : hoveredIndex === 0 ? 'left' : hoveredIndex === points.length - 1 ? 'right' : 'center';
+
+  const rangeText = result.data?.startDate && result.data?.endDate
+    ? `${date.format(new Date(result.data.startDate + 'T00:00:00Z'))} – ${date.format(new Date(result.data.endDate + 'T00:00:00Z'))}`
+    : `${intervalLabels[interval]} consumption`;
+
+  return <section className={'an-chart-card ' + utility} aria-label="Interactive consumption chart">
+    <div className="an-head">
+      <div>
+        <h3><Badge utility={utility} />{labels[utility]} consumption</h3>
+        <p className="an-chart-sub">
+          {rangeText}{activeSeries ? ` · ${activeSeries.unit}` : ''}
+        </p>
+      </div>
+      <div className="an-chart-controls">
+        <div className="an-filters" role="group" aria-label="Select utility">
+          {utilities.map(item => <button key={item} type="button" aria-pressed={utility === item}
+            onClick={() => onUtility(item)}>{labels[item]}</button>)}
+        </div>
+        <div className="an-filters" role="group" aria-label="Select interval">
+          {intervals.map(item => <button key={item} type="button" aria-pressed={interval === item}
+            onClick={() => onInterval(item)}>{intervalLabels[item]}</button>)}
+        </div>
+        {seriesList.length > 1 && <div className="an-filters" role="group" aria-label="Select unit">
+          {seriesList.map((item, idx) => <button key={item.unit} type="button" aria-pressed={idx === unitIndex}
+            onClick={() => { setUnitIndex(idx); setHoveredIndex(null); }}>{item.unit}</button>)}
+        </div>}
+      </div>
+    </div>
+
+    {result.error ? <p className="an-empty"><CircleAlert aria-hidden />Chart unavailable</p>
+      : !result.data ? <div className="an-chart-loading"><Skeleton /></div>
+      : !activeSeries || !hasValues ? (
+        <p className="an-empty"><Inbox aria-hidden />No {labels[utility].toLowerCase()} consumption data for this {interval} period</p>
+      ) : (
+        <div className="an-chart-body" onMouseLeave={() => setHoveredIndex(null)}>
+          {hoveredPoint && (
+            <div className={'an-tooltip ' + tooltipAlign} role="status" style={{ left: `${tooltipPct}%` }}>
+              <span className="an-tooltip-date">{hoveredPoint.tooltipLabel}</span>
+              <strong className="an-tooltip-val">
+                {hoveredPoint.total === null ? 'No reading' : `${format.format(hoveredPoint.total)} ${activeSeries.unit}`}
+              </strong>
+              {hoveredPoint.percentageChange !== null && (
+                <span className={hoveredPoint.percentageChange > 0 ? 'increase' : hoveredPoint.percentageChange < 0 ? 'decrease' : ''}>
+                  {hoveredPoint.percentageChange > 0 ? '+' : ''}{format.format(hoveredPoint.percentageChange)}%
+                </span>
+              )}
+            </div>
+          )}
+          <svg viewBox={`0 0 ${width} ${height}`} className="an-chart-svg" role="img"
+            aria-label={`${labels[utility]} ${interval} consumption chart in ${activeSeries.unit}`}>
+            <defs>
+              <linearGradient id={`barFill-${utility}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
+                <stop offset="100%" stopColor="currentColor" stopOpacity="0.35" />
+              </linearGradient>
+            </defs>
+            {[0, 0.33, 0.67, 1].map((tick, i) => {
+              const y = padTop + plotH * (1 - tick);
+              const val = maxVal === 0 ? (i === 0 ? 0 : null) : scaleMax * tick;
+              return <g key={tick}>
+                <line x1={padLeft} x2={width - padRight} y1={y} y2={y} className="an-grid-line" />
+                {val !== null && <text x={padLeft - 10} y={y + 4} textAnchor="end" className="an-axis-label">
+                  {format.format(Number(val.toPrecision(3)))}
+                </text>}
+              </g>;
+            })}
+            {points.map((point, index) => {
+              const xCenter = padLeft + colW * (index + 0.5);
+              const barX = xCenter - barW / 2;
+              const isHovered = hoveredIndex === index;
+              const hasValue = point.total !== null;
+              const barH = !hasValue ? 0 : point.total === 0 ? 3 : Math.max(4, (point.total! / scaleMax) * plotH);
+              const barY = padTop + plotH - barH;
+              const valueText = hasValue ? `${format.format(point.total!)} ${activeSeries.unit}` : 'No reading';
+              return <g key={point.key} className={'an-bar-group' + (isHovered ? ' is-active' : '')}
+                tabIndex={0} role="button" aria-label={`${point.tooltipLabel}: ${valueText}`}
+                onMouseEnter={() => setHoveredIndex(index)}
+                onFocus={() => setHoveredIndex(index)}
+                onBlur={() => setHoveredIndex(prev => (prev === index ? null : prev))}>
+                <title>{`${point.tooltipLabel}: ${valueText}`}</title>
+                <rect x={padLeft + colW * index} y={padTop} width={colW} height={plotH}
+                  className={isHovered ? 'an-col-highlight' : 'an-col-hit'} />
+                {hasValue ? (
+                  <rect x={barX} y={barY} width={barW} height={barH} rx={Math.min(6, barW / 2)}
+                    fill={`url(#barFill-${utility})`} className="an-bar" />
+                ) : (
+                  <line x1={barX} x2={barX + barW} y1={padTop + plotH - 1} y2={padTop + plotH - 1}
+                    className="an-bar-missing" />
+                )}
+                {isHovered && hasValue && <circle cx={xCenter} cy={barY} r={4} className="an-bar-dot" />}
+                <text x={xCenter} y={height - 10} textAnchor="middle" className="an-axis-label">
+                  {point.label}
+                </text>
+              </g>;
+            })}
+          </svg>
+        </div>
+      )}
+  </section>;
+}
+
 export function Records({ result, page, onPage }: {
   result: Resource<RecordsPage>; page: number; onPage: (page: number) => void;
 }) {
@@ -122,6 +262,8 @@ export function Records({ result, page, onPage }: {
 
 export default function AnalyticsDashboard({ apiBase, search }: { apiBase: string; search: string }) {
   const [filter, setFilter] = useState<Filter>('all');
+  const [chartUtility, setChartUtility] = useState<Utility>('electricity');
+  const [chartInterval, setChartInterval] = useState<ChartInterval>('daily');
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState(search);
   const [refresh, setRefresh] = useState(0);
@@ -133,10 +275,12 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
   const electricity = useResource(useCallback((signal: AbortSignal) => loadSummary(apiBase, 'electricity', signal), [apiBase]), refresh);
   const water = useResource(useCallback((signal: AbortSignal) => loadSummary(apiBase, 'water', signal), [apiBase]), refresh);
   const gas = useResource(useCallback((signal: AbortSignal) => loadSummary(apiBase, 'gas', signal), [apiBase]), refresh);
+  const chart = useResource(useCallback((signal: AbortSignal) =>
+    loadAnalytics(apiBase, chartInterval, chartUtility, signal), [apiBase, chartInterval, chartUtility]), refresh);
   const records = useResource(useCallback((signal: AbortSignal) =>
     loadRecords(apiBase, filter, query, page, signal), [apiBase, filter, query, page]), refresh);
   const summaries = { electricity, water, gas };
-  const resources = [electricity, water, gas, records];
+  const resources = [electricity, water, gas, chart, records];
   const loading = resources.some(item => !item.error && !item.data);
   const error = resources.find(item => item.error)?.error;
   return <section className={'analytics' + (light ? ' an-light' : '')} aria-label="Consumption analytics">
@@ -160,6 +304,8 @@ export default function AnalyticsDashboard({ apiBase, search }: { apiBase: strin
         {utilities.map((utility, index) =>
           <KpiCard key={utility} index={index} utility={utility} result={summaries[utility]} />)}
       </div>
+      <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
+        onUtility={setChartUtility} onInterval={setChartInterval} />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
           <div className="an-filters" role="group" aria-label="Filter records by utility">

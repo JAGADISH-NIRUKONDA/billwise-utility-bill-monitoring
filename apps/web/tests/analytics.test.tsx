@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { KpiCard, Records } from '../src/components/AnalyticsDashboard';
-import { loadRecords, loadSummary, type RecordsPage } from '../src/components/analyticsApi';
+import { ConsumptionChart, KpiCard, Records } from '../src/components/AnalyticsDashboard';
+import { loadAnalytics, loadRecords, loadSummary, type AnalyticsChart, type RecordsPage } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
 const signal = new AbortController().signal;
@@ -67,4 +67,100 @@ test('missing, loading and failed data have distinct states', async t => {
   assert.match(render({ error: 'offline' }), /Records unavailable/);
   assert.match(render({ data: { data: [], pagination: { totalRecords: 0, totalPages: 0 } } }), /No matching/);
   assert.match(renderToStaticMarkup(<KpiCard result={{ data: [] }} utility="gas" index={0} />), /No readings/);
+});
+
+test('interactive consumption chart loads daily, weekly and monthly series per utility', async t => {
+  const payloads = [
+    {
+      startDate: '2026-03-01', endDate: '2026-03-02',
+      series: [{ utility: 'electricity', unit: 'kWh', points: [
+        { date: '2026-03-01', total: 0, percentageChange: null },
+        { date: '2026-03-02', total: 14.5, percentageChange: 25 },
+      ] }],
+    },
+    {
+      startDate: '2026-02-23', endDate: '2026-03-01',
+      series: [{ utility: 'water', unit: 'L', points: [
+        { weekStart: '2026-02-23', weekEnd: '2026-03-01', total: 1200, percentageChange: -10 },
+      ] }],
+    },
+    {
+      startDate: '2026-01-01', endDate: '2026-03-01',
+      series: [{ utility: 'gas', unit: 'kg', points: [
+        { month: '2026-02', total: 18, percentageChange: 12.5 },
+      ] }],
+    },
+  ];
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: payloads.shift() }));
+
+  const daily = await loadAnalytics(base, 'daily', 'electricity', signal);
+  assert.equal(requests.mock.calls[0].arguments[0], base + 'api/consumption/analytics/daily?utility=electricity');
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+  assert.equal(daily.series[0].points[0].total, 0);
+
+  const weekly = await loadAnalytics(base, 'weekly', 'water', signal);
+  assert.equal(requests.mock.calls[1].arguments[0], base + 'api/consumption/analytics/weekly?utility=water');
+  assert.match(weekly.series[0].points[0].tooltipLabel, /Feb 23, 2026 – Mar 1, 2026/);
+
+  const monthly = await loadAnalytics(base, 'monthly', 'gas', signal);
+  assert.equal(requests.mock.calls[2].arguments[0], base + 'api/consumption/analytics/monthly?utility=gas');
+  assert.equal(monthly.series[0].points[0].tooltipLabel, 'February 2026');
+});
+
+test('consumption chart renders filter controls, hover tooltip units and empty/loading/error states', () => {
+  const chartData: AnalyticsChart = {
+    interval: 'daily',
+    startDate: '2026-03-01',
+    endDate: '2026-03-02',
+    series: [{
+      utility: 'water',
+      unit: 'L',
+      points: [
+        { key: '2026-03-01', label: 'Mar 1', tooltipLabel: 'Mar 1, 2026', total: 450, percentageChange: 12.5 },
+        { key: '2026-03-02', label: 'Mar 2', tooltipLabel: 'Mar 2, 2026', total: 0, percentageChange: -100 },
+      ],
+    }],
+  };
+
+  const html = renderToStaticMarkup(
+    <ConsumptionChart
+      result={{ data: chartData }}
+      utility="water"
+      interval="daily"
+      onUtility={() => {}}
+      onInterval={() => {}}
+      defaultHoveredIndex={0}
+    />,
+  );
+  assert.match(html, /Electricity/);
+  assert.match(html, /Water/);
+  assert.match(html, /Gas/);
+  assert.match(html, /Daily/);
+  assert.match(html, /Weekly/);
+  assert.match(html, /Monthly/);
+  assert.match(html, /450 L/);
+  assert.match(html, /Mar 1, 2026/);
+  assert.match(html, /\+12\.5%/);
+  assert.match(html, /0 L/);
+
+  const emptyHtml = renderToStaticMarkup(
+    <ConsumptionChart
+      result={{ data: { interval: 'monthly', startDate: '2026-01-01', endDate: '2026-03-01', series: [] } }}
+      utility="gas"
+      interval="monthly"
+      onUtility={() => {}}
+      onInterval={() => {}}
+    />,
+  );
+  assert.match(emptyHtml, /No gas consumption data for this monthly period/);
+
+  const loadingHtml = renderToStaticMarkup(
+    <ConsumptionChart result={{}} utility="electricity" interval="daily" onUtility={() => {}} onInterval={() => {}} />,
+  );
+  assert.match(loadingHtml, /Loading usage/);
+
+  const errorHtml = renderToStaticMarkup(
+    <ConsumptionChart result={{ error: 'offline' }} utility="electricity" interval="weekly" onUtility={() => {}} onInterval={() => {}} />,
+  );
+  assert.match(errorHtml, /Chart unavailable/);
 });
