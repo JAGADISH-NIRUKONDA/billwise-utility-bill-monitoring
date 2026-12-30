@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConsumptionChart, KpiCard, Records, SmartAlerts, UtilityComparison } from '../src/components/AnalyticsDashboard';
 import {
-  loadAlerts, loadAnalytics, loadComparison, loadRecords, loadSummary,
-  type AlertsData, type AnalyticsChart, type ComparisonData, type RecordsPage,
+  ConsumptionChart, KpiCard, NotificationPreferencesPanel, Records, SmartAlerts, UtilityComparison,
+} from '../src/components/AnalyticsDashboard';
+import {
+  defaultNotificationPreferences, loadAlerts, loadAnalytics, loadComparison,
+  loadNotificationPreferences, loadRecords, loadSummary, notificationPreferencesKey,
+  saveNotificationPreferences,
+  type AlertsData, type AnalyticsChart, type ComparisonData, type NotificationPreferences, type RecordsPage,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -308,4 +312,57 @@ test('smart alerts loads stored alerts and anomalies, renders severity indicator
 
   assert.match(renderToStaticMarkup(<SmartAlerts result={{}} />), /Loading usage/);
   assert.match(renderToStaticMarkup(<SmartAlerts result={{ error: 'offline' }} />), /Alerts unavailable/);
+});
+
+test('notification preferences persist per user and render toggles, save button and status', () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return store.size; },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => { store.delete(key); },
+    setItem: (key: string, value: string) => { store.set(key, value); },
+  };
+  try {
+    assert.deepEqual(loadNotificationPreferences('Admin@BillWise.test'), defaultNotificationPreferences);
+    const updated: NotificationPreferences = {
+      upcomingBills: true,
+      overdueBills: false,
+      abnormalConsumption: true,
+      monthlySummary: false,
+    };
+    saveNotificationPreferences(updated, ' Admin@BillWise.test ');
+    assert.equal(
+      store.has(notificationPreferencesKey('admin@billwise.test')),
+      true,
+    );
+    assert.deepEqual(loadNotificationPreferences('admin@billwise.test'), updated);
+    assert.deepEqual(loadNotificationPreferences('other@billwise.test'), defaultNotificationPreferences);
+
+    const html = renderToStaticMarkup(
+      <NotificationPreferencesPanel userKey="admin@billwise.test" defaultSaved />,
+    );
+    assert.match(html, /Upcoming bill reminders/);
+    assert.match(html, /Overdue bill alerts/);
+    assert.match(html, /Abnormal consumption alerts/);
+    assert.match(html, /Monthly usage summaries/);
+    assert.match(html, /Save Preferences/);
+    assert.match(html, /Preferences saved/);
+    assert.match(html, /aria-checked="false"/);
+    assert.match(html, /aria-checked="true"/);
+
+    const smartAlertsHtml = renderToStaticMarkup(
+      <SmartAlerts result={{ data: { alerts: [], unreadCount: 0 } }} userKey="admin@billwise.test" />,
+    );
+    assert.match(smartAlertsHtml, /Notification preferences/);
+    assert.match(smartAlertsHtml, /Save Preferences/);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  }
 });

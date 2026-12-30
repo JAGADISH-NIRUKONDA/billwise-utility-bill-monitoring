@@ -35,6 +35,18 @@ export type SmartAlert = {
   isRead?: boolean;
 };
 export type AlertsData = { alerts: SmartAlert[]; unreadCount: number | null };
+export type NotificationPreferences = {
+  upcomingBills: boolean;
+  overdueBills: boolean;
+  abnormalConsumption: boolean;
+  monthlySummary: boolean;
+};
+export const defaultNotificationPreferences: NotificationPreferences = {
+  upcomingBills: true,
+  overdueBills: true,
+  abnormalConsumption: true,
+  monthlySummary: true,
+};
 type Change = { percentageChange: number | null; trend: 'increase' | 'decrease' | 'unchanged' | null };
 export type Metric = Change & { unit: string; total: number | null; average: number | null };
 type GasUsage = Change & { currentMonth: number | null; averageDaily: number | null };
@@ -247,6 +259,42 @@ export async function loadAlerts(base: string, signal: AbortSignal): Promise<Ale
   ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 
   return { alerts: merged, unreadCount };
+}
+
+export function notificationPreferencesKey(userKey?: string) {
+  const scope = userKey?.trim().toLowerCase() || 'default';
+  return `billwise-notification-preferences:${scope}`;
+}
+
+export function loadNotificationPreferences(userKey?: string): NotificationPreferences {
+  try {
+    const raw = typeof localStorage !== 'undefined'
+      ? localStorage.getItem(notificationPreferencesKey(userKey))
+      : null;
+    if (!raw) return { ...defaultNotificationPreferences };
+    const parsed = JSON.parse(raw) as Partial<NotificationPreferences>;
+    return {
+      upcomingBills: typeof parsed.upcomingBills === 'boolean' ? parsed.upcomingBills : true,
+      overdueBills: typeof parsed.overdueBills === 'boolean' ? parsed.overdueBills : true,
+      abnormalConsumption: typeof parsed.abnormalConsumption === 'boolean' ? parsed.abnormalConsumption : true,
+      monthlySummary: typeof parsed.monthlySummary === 'boolean' ? parsed.monthlySummary : true,
+    };
+  } catch {
+    return { ...defaultNotificationPreferences };
+  }
+}
+
+export function saveNotificationPreferences(
+  prefs: NotificationPreferences, userKey?: string,
+): NotificationPreferences {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(notificationPreferencesKey(userKey), JSON.stringify(prefs));
+    }
+  } catch {
+    // Ignore storage unavailability in restricted browser contexts.
+  }
+  return { ...prefs };
 }
 
 export function loadRecords(base: string, filter: Filter, search: string, page: number, signal: AbortSignal) {
