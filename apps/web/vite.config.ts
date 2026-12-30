@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => ({
       '/api/analytics': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/budgets': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/carbon': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
+      '/api/meters': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
     },
   },
 }));

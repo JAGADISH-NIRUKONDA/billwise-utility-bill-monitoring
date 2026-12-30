@@ -6,11 +6,13 @@ import { NotificationCenter } from './NotificationCenter';
 import { ReminderManagement } from './ReminderManagement';
 import { UtilityBudgetOptimizationDashboard } from './UtilityBudgetOptimizationDashboard';
 import { CarbonSustainabilityDashboard } from './CarbonSustainabilityDashboard';
+import { SmartMeterDashboard } from './SmartMeterDashboard';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './advancedAnalytics.css';
 import './budgetOptimization.css';
 import './carbonSustainability.css';
+import './smartMeters.css';
 import './smartInsights.css';
 import './notifications.css';
 import './reminders.css';
@@ -20,6 +22,7 @@ const NAV_ITEMS = [
   'Analytics',
   'Budgets',
   'Carbon & Sustainability',
+  'Smart Meters',
   'Notifications',
   'Reminders',
   'User Management',
@@ -201,6 +204,8 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             <UtilityBudgetOptimizationDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Carbon & Sustainability' ? (
             <CarbonSustainabilityDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Smart Meters' ? (
+            <SmartMeterDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Notifications' ? (
             <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Reminders' ? (
