@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import BudgetProgressBar from '../components/BudgetProgressBar';
 import {
   createBudget,
   deleteBudget,
@@ -409,17 +410,8 @@ export default function BudgetDashboard() {
             {budgets.map((budget) => {
               const util = utilizationMap[budget._id];
               const spent = util?.totalSpent ?? 0;
-              const remaining = util?.remainingBudget ?? budget.amount;
               const pct = util?.utilizationPercentage ?? 0;
               const warning = getWarningBadge(pct);
-              const barColor =
-                pct >= 100
-                  ? 'bg-rose-500'
-                  : pct >= 90
-                    ? 'bg-orange-500'
-                    : pct >= 75
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-500';
 
               return (
                 <article
@@ -454,22 +446,11 @@ export default function BudgetDashboard() {
                       </div>
                     )}
 
-                    <div className="space-y-1.5 text-xs">
-                      <div className="flex justify-between text-slate-300">
-                        <span>Allocated: {formatCurrency(budget.amount, budget.currency)}</span>
-                        <span>Spent: {formatCurrency(spent, budget.currency)}</span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full rounded-full ${barColor}`}
-                          style={{ width: `${Math.min(Math.max(pct, 0), 100)}%` }}
-                        />
-                      </div>
-                      <div className="flex justify-between text-slate-400">
-                        <span>Remaining: {formatCurrency(remaining, budget.currency)}</span>
-                        <span>{pct}% used</span>
-                      </div>
-                    </div>
+                    <BudgetProgressBar
+                      allocatedAmount={budget.amount}
+                      spentAmount={spent}
+                      currency={budget.currency}
+                    />
 
                     {budget.allocations.length > 0 && (
                       <div className="border-t border-slate-800 pt-3">
