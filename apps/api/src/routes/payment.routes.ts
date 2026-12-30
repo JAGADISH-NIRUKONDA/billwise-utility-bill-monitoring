@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  generatePaymentReceipt,
   getPaymentDetails,
   getPaymentHistory,
   getSupportedPaymentMethods,
@@ -12,6 +13,7 @@ const router = Router();
 router.get('/', getPaymentHistory);
 router.post('/', recordPayment);
 router.get('/methods', getSupportedPaymentMethods);
+router.get('/:id/receipt', generatePaymentReceipt);
 router.get('/:id', getPaymentDetails);
 router.patch('/:id/status', updatePaymentStatus);
 

@@ -9,6 +9,7 @@ import {
   type PaymentStatus,
 } from '../models/payment.model.js';
 import { UTILITY_TYPES, type UtilityType } from '../models/utilityAccount.model.js';
+import { buildSimplePdf, type PdfLine } from '../utils/pdf.js';
 
 interface RecordPaymentBody {
   userId?: unknown;
@@ -654,4 +655,139 @@ export function getSupportedPaymentMethods(_req: Request, res: Response): void {
     message: 'Supported payment methods retrieved successfully',
     data: methods,
   });
+}
+
+function buildReceiptNumber(paymentId: string, paymentDate: Date): string {
+  const yyyy = paymentDate.getUTCFullYear();
+  const mm = String(paymentDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(paymentDate.getUTCDate()).padStart(2, '0');
+  const suffix = paymentId.slice(-8).toUpperCase();
+  return `BW-RCPT-${yyyy}${mm}${dd}-${suffix}`;
+}
+
+export async function generatePaymentReceipt(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid payment ID.',
+      });
+      return;
+    }
+
+    const rawUserId = req.query.userId ?? req.query.user;
+    let userId: mongoose.Types.ObjectId | undefined;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'userId query parameter must be a valid ObjectId.',
+        });
+        return;
+      }
+      userId = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const payment = await Payment.findById(id)
+      .populate('billId', 'billNumber title utilityType amount currency dueDate status')
+      .populate('userId', 'name fullName email')
+      .lean();
+
+    if (!payment) {
+      res.status(404).json({
+        success: false,
+        message: 'Payment not found.',
+      });
+      return;
+    }
+
+    const populatedUser = payment.userId as unknown as {
+      _id?: mongoose.Types.ObjectId;
+      name?: string;
+      fullName?: string;
+      email?: string;
+    };
+    const ownerId =
+      populatedUser && populatedUser._id ? populatedUser._id : (payment.userId as mongoose.Types.ObjectId);
+
+    if (userId && !ownerId.equals(userId)) {
+      res.status(403).json({
+        success: false,
+        message: 'You are not authorized to download this receipt.',
+      });
+      return;
+    }
+
+    if (payment.status !== 'successful') {
+      res.status(400).json({
+        success: false,
+        message: 'Receipts can only be generated for successful payments.',
+      });
+      return;
+    }
+
+    const receiptNumber = buildReceiptNumber(String(payment._id), new Date(payment.paymentDate));
+    const bill = payment.billId as unknown as {
+      billNumber?: string;
+      title?: string;
+      utilityType?: string;
+      dueDate?: Date;
+      status?: string;
+    } | null;
+
+    const customerName = populatedUser?.name ?? populatedUser?.fullName ?? 'N/A';
+    const customerEmail = populatedUser?.email ?? 'N/A';
+
+    const lines: PdfLine[] = [
+      { text: 'BillWise - Payment Receipt', size: 18, bold: true, spacingAfter: 16 },
+      { text: `Receipt Number: ${receiptNumber}`, size: 11, bold: true },
+      { text: `Transaction ID: ${payment.transactionId}`, size: 11 },
+      { text: `Payment Date: ${new Date(payment.paymentDate).toISOString().split('T')[0]}`, size: 11 },
+      { text: `Status: ${payment.status.toUpperCase()}`, size: 11, spacingAfter: 14 },
+      { text: 'Payment Details', size: 13, bold: true, spacingAfter: 8 },
+      { text: `Amount Paid: ${payment.currency} ${payment.amount.toFixed(2)}`, size: 11 },
+      { text: `Payment Method: ${PAYMENT_METHOD_LABELS[payment.paymentMethod]}`, size: 11, spacingAfter: 14 },
+      { text: 'Customer Details', size: 13, bold: true, spacingAfter: 8 },
+      { text: `Name: ${customerName}`, size: 11 },
+      { text: `Email: ${customerEmail}`, size: 11, spacingAfter: 14 },
+    ];
+
+    if (bill && typeof bill === 'object') {
+      lines.push({ text: 'Utility Bill Details', size: 13, bold: true, spacingAfter: 8 });
+      if (bill.title) {
+        lines.push({ text: `Bill Title: ${bill.title}`, size: 11 });
+      }
+      if (bill.billNumber) {
+        lines.push({ text: `Bill Number: ${bill.billNumber}`, size: 11 });
+      }
+      if (bill.utilityType) {
+        lines.push({ text: `Utility Type: ${bill.utilityType.toUpperCase()}`, size: 11 });
+      }
+      if (bill.dueDate) {
+        lines.push({ text: `Due Date: ${new Date(bill.dueDate).toISOString().split('T')[0]}`, size: 11 });
+      }
+    }
+
+    const pdfBuffer = buildSimplePdf(lines);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="receipt-${receiptNumber}.pdf"`);
+    res.setHeader('X-Receipt-Number', receiptNumber);
+    res.status(200).send(pdfBuffer);
+  } catch (error) {
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error generating payment receipt:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
 }
