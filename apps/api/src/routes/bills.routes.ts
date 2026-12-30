@@ -221,4 +221,109 @@ router.post('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * PATCH /api/bills/:id
+ * Updates an existing bill by ID.
+ */
+router.patch('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const allowedFields = [
+      'billNumber',
+      'title',
+      'category',
+      'amount',
+      'currency',
+      'billingPeriodStart',
+      'billingPeriodEnd',
+      'issueDate',
+      'dueDate',
+      'paidDate',
+      'status',
+      'usageAmount',
+      'usageUnit',
+      'isRecurring',
+      'recurrenceFrequency',
+      'notes',
+      'metadata',
+    ] as const;
+
+    const updates: Record<string, unknown> = {};
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    for (const field of allowedFields) {
+      if (field in body) {
+        updates[field] = body[field];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({ error: 'No valid fields provided for update.' });
+      return;
+    }
+
+    if (updates.amount !== undefined && (typeof updates.amount !== 'number' || updates.amount < 0)) {
+      res.status(400).json({ error: 'amount must be a non-negative number.' });
+      return;
+    }
+    if (
+      updates.status !== undefined &&
+      !BILL_STATUSES.includes(String(updates.status) as (typeof BILL_STATUSES)[number])
+    ) {
+      res.status(400).json({ error: `status must be one of: ${BILL_STATUSES.join(', ')}.` });
+      return;
+    }
+    if (updates.status === 'paid' && !updates.paidDate) {
+      updates.paidDate = new Date();
+    }
+    if (
+      updates.recurrenceFrequency !== undefined &&
+      !BILLING_CYCLES.includes(String(updates.recurrenceFrequency) as (typeof BILLING_CYCLES)[number])
+    ) {
+      res.status(400).json({ error: `recurrenceFrequency must be one of: ${BILLING_CYCLES.join(', ')}.` });
+      return;
+    }
+
+    for (const dateField of ['billingPeriodStart', 'billingPeriodEnd', 'issueDate', 'dueDate', 'paidDate'] as const) {
+      if (updates[dateField] !== undefined && updates[dateField] !== null) {
+        const parsed = Date.parse(String(updates[dateField]));
+        if (Number.isNaN(parsed)) {
+          res.status(400).json({ error: `Invalid date format for ${dateField}.` });
+          return;
+        }
+        updates[dateField] = new Date(parsed);
+      }
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const updated = await Bill.findOneAndUpdate(filter, { $set: updates }, { new: true, runValidators: true });
+    if (!updated) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    res.status(200).json({ data: updated });
+  } catch (error: unknown) {
+    const err = error as { name?: string; message?: string; errors?: Record<string, { message: string }> };
+    if (err?.name === 'ValidationError' && err.errors) {
+      res.status(400).json({
+        error: 'Validation failed.',
+        details: Object.values(err.errors).map((e) => e.message),
+      });
+      return;
+    }
+    console.error('Failed to update bill:', err?.message ?? error);
+    res.status(500).json({ error: 'Failed to update bill.' });
+  }
+});
+
 export default router;
