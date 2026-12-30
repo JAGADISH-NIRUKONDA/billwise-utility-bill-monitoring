@@ -6,14 +6,15 @@ import {
   TrendingUp, Upload, X, Zap,
 } from 'lucide-react';
 import {
-  exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
-  loadConsumptionGoals, loadElectricityHistory, loadGasHistory, loadNotificationPreferences,
-  loadPeakUsage, loadRecords, loadSummary, loadWaterHistory, readingQuantity, saveConsumptionGoals,
-  saveNotificationPreferences, utilities,
-  type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
-  type ComparisonData, type ComparisonItem, type ComparisonTrend, type ConsumptionGoalsMap,
-  type CsvImportResult, type Filter, type Metric, type NotificationPreferences, type PeakUsageData,
-  type PeakUsageItem, type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
+  exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadAnomalyHistory,
+  loadComparison, loadConsumptionGoals, loadElectricityHistory, loadGasHistory,
+  loadNotificationPreferences, loadPeakUsage, loadRecords, loadSummary, loadWaterHistory,
+  readingQuantity, saveConsumptionGoals, saveNotificationPreferences, utilities,
+  type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart,
+  type AnomalyHistoryData, type ChartInterval, type ComparisonData, type ComparisonItem,
+  type ComparisonTrend, type ConsumptionGoalsMap, type CsvImportResult, type Filter, type Metric,
+  type NotificationPreferences, type PeakUsageData, type PeakUsageItem, type RecordsPage,
+  type SmartAlert, type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -783,6 +784,76 @@ export function SmartAlerts({ result, userKey }: { result: Resource<AlertsData>;
   </section>;
 }
 
+export function AnomalyHistory({
+  result, filter, onFilter,
+}: {
+  result: Resource<AnomalyHistoryData>;
+  filter: Filter;
+  onFilter: (filter: Filter) => void;
+}) {
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [filter, result.data]);
+
+  const pageSize = 6;
+  const records = result.data?.records ?? [];
+  const totalPages = Math.max(1, Math.ceil(records.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visible = records.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  return <section className="an-records an-history-card" aria-label="Consumption anomaly history">
+    <div className="an-head">
+      <div>
+        <h3><Activity size={18} aria-hidden />Anomaly history</h3>
+        <p className="an-section-sub">
+          {result.data?.startDate && result.data?.endDate
+            ? `${date.format(new Date(result.data.startDate + 'T00:00:00Z'))} – ${date.format(new Date(result.data.endDate + 'T00:00:00Z'))}`
+            : 'Previously detected abnormal consumption records'}
+        </p>
+      </div>
+      <div className="an-filters" role="group" aria-label="Filter anomaly history by utility">
+        {(['all', ...utilities] as const).map(item => (
+          <button key={item} type="button" aria-pressed={filter === item}
+            onClick={() => onFilter(item)}>{labels[item]}</button>
+        ))}
+      </div>
+    </div>
+    {result.error ? <p className="an-empty"><CircleAlert aria-hidden />Anomaly history unavailable</p>
+      : !result.data ? <div className="an-chart-loading"><Skeleton /></div>
+      : !records.length ? <p className="an-empty"><Inbox aria-hidden />No consumption anomalies detected</p>
+      : <>
+        <table aria-label="Consumption anomaly history">
+          <thead>
+            <tr><th>Utility</th><th>Detection date</th><th>Actual / Expected</th><th>Deviation</th><th>Severity</th></tr>
+          </thead>
+          <tbody>{visible.map(row => {
+            const sevClass = row.severity.toLowerCase();
+            return <tr key={row.id}>
+              <th scope="row"><span><Badge utility={row.utility} />{labels[row.utility]}</span></th>
+              <td>{date.format(new Date(row.date + 'T00:00:00Z'))}</td>
+              <td>
+                {format.format(row.actualUsage)} {row.unit}
+                {' / '}
+                {row.expectedUsage !== null ? `${format.format(row.expectedUsage)} ${row.unit}` : '—'}
+              </td>
+              <td>{format.format(row.percentageDeviation)}% ({row.reason})</td>
+              <td><span className={`an-sev-badge sev-${sevClass}`}>{severityLabels[row.severity]}</span></td>
+            </tr>;
+          })}</tbody>
+        </table>
+        <footer>
+          <span>{records.length} {records.length === 1 ? 'anomaly' : 'anomalies'}</span>
+          {totalPages > 1 && <div>
+            <button type="button" aria-label="Previous anomaly page" disabled={safePage <= 1}
+              onClick={() => setPage(safePage - 1)}><ChevronLeft size={16} /></button>
+            {safePage} / {totalPages}
+            <button type="button" aria-label="Next anomaly page" disabled={safePage >= totalPages}
+              onClick={() => setPage(safePage + 1)}><ChevronRight size={16} /></button>
+          </div>}
+        </footer>
+      </>}
+  </section>;
+}
+
 function formatReadingPeriod(startIso: string, endIso: string) {
   const start = date.format(new Date(startIso));
   const end = date.format(new Date(endIso));
@@ -965,6 +1036,7 @@ export default function AnalyticsDashboard({
   apiBase, search, userKey,
 }: { apiBase: string; search: string; userKey?: string }) {
   const [filter, setFilter] = useState<Filter>('all');
+  const [anomalyFilter, setAnomalyFilter] = useState<Filter>('all');
   const [chartUtility, setChartUtility] = useState<Utility>('electricity');
   const [chartInterval, setChartInterval] = useState<ChartInterval>('daily');
   const [historyStart, setHistoryStart] = useState('');
@@ -1000,6 +1072,8 @@ export default function AnalyticsDashboard({
     loadComparison(apiBase, signal), [apiBase]), refresh);
   const alerts = useResource(useCallback((signal: AbortSignal) =>
     loadAlerts(apiBase, signal), [apiBase]), refresh);
+  const anomalyHistory = useResource(useCallback((signal: AbortSignal) =>
+    loadAnomalyHistory(apiBase, anomalyFilter, signal), [apiBase, anomalyFilter]), refresh);
   const historyRangeInvalid = Boolean(historyStart && historyEnd && historyStart > historyEnd);
   const electricityHistory = useResource(useCallback((signal: AbortSignal) => {
     if (historyRangeInvalid) {
@@ -1051,7 +1125,7 @@ export default function AnalyticsDashboard({
   }
   const summaries = { electricity, water, gas };
   const resources = [
-    electricity, water, gas, chart, comparison, peakUsage, alerts,
+    electricity, water, gas, chart, comparison, peakUsage, alerts, anomalyHistory,
     electricityHistory, waterHistory, gasHistory, records,
   ];
   const loading = resources.some(item => !item.error && !item.data);
@@ -1143,6 +1217,7 @@ export default function AnalyticsDashboard({
         invalidRange={peakRangeInvalid}
       />
       <SmartAlerts result={alerts} userKey={userKey} />
+      <AnomalyHistory result={anomalyHistory} filter={anomalyFilter} onFilter={setAnomalyFilter} />
       <ElectricityHistory
         result={electricityHistory}
         startDate={historyStart}

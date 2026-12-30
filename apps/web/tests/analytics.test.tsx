@@ -3,20 +3,20 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AnalyticsDashboard, {
-  ConsumptionChart, ConsumptionGoals, CsvImportBanner, ElectricityHistory, GasHistory,
-  getEfficiencyState, getGoalProgress, KpiCard, NotificationPreferencesPanel, PeakUsage, Records,
-  SmartAlerts, UsageEfficiency, UtilityComparison, WaterHistory,
+  AnomalyHistory, ConsumptionChart, ConsumptionGoals, CsvImportBanner, ElectricityHistory,
+  GasHistory, getEfficiencyState, getGoalProgress, KpiCard, NotificationPreferencesPanel, PeakUsage,
+  Records, SmartAlerts, UsageEfficiency, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
   buildConsumptionCsv, consumptionExportFilename, consumptionGoalsKey,
   defaultNotificationPreferences, escapeCsvCell, exportConsumptionCsv, importConsumptionCsv,
-  loadAlerts, loadAnalytics, loadComparison, loadConsumptionGoals, loadElectricityHistory,
-  loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords, loadSummary,
-  loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv, saveConsumptionGoals,
-  saveNotificationPreferences,
-  type AlertsData, type AnalyticsChart, type ComparisonData, type ConsumptionGoalsMap,
-  type CsvImportResult, type ElectricityHistoryData, type NotificationPreferences,
-  type PeakUsageData, type RecordsPage, type UtilityHistoryData,
+  loadAlerts, loadAnalytics, loadAnomalyHistory, loadComparison, loadConsumptionGoals,
+  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
+  loadSummary, loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv,
+  saveConsumptionGoals, saveNotificationPreferences,
+  type AlertsData, type AnalyticsChart, type AnomalyHistoryData, type ComparisonData,
+  type ConsumptionGoalsMap, type CsvImportResult, type ElectricityHistoryData,
+  type NotificationPreferences, type PeakUsageData, type RecordsPage, type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -895,4 +895,64 @@ test('consumption goal tracking validates positive goals, persists per user and 
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   }
+});
+
+test('anomaly history filters by utility, sorts latest first and handles empty/loading/error states', async t => {
+  const payload = {
+    startDate: '2026-02-15',
+    endDate: '2026-03-15',
+    series: [
+      {
+        utility: 'electricity', unit: 'kWh',
+        points: [
+          { date: '2026-03-02', actualUsage: 30, expectedUsage: 15, percentageDeviation: 100, severity: 'high', reason: 'spike' },
+          { date: '2026-03-12', actualUsage: 5, expectedUsage: null, percentageDeviation: 50, severity: 'medium', reason: 'drop' },
+        ],
+      },
+      {
+        utility: 'water', unit: 'L',
+        points: [
+          { date: '2026-03-08', actualUsage: 900, expectedUsage: 500, percentageDeviation: 80, severity: 'low', reason: 'spike' },
+        ],
+      },
+    ],
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: payload }));
+
+  const all = await loadAnomalyHistory(base, 'all', signal);
+  assert.equal(requests.mock.calls[0].arguments[0], base + 'api/consumption/analytics/anomalies');
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+  assert.equal(all.records.length, 3);
+  assert.deepEqual(all.records.map(r => r.date), ['2026-03-12', '2026-03-08', '2026-03-02']);
+
+  await loadAnomalyHistory(base, 'gas', signal);
+  assert.equal(requests.mock.calls[1].arguments[0], base + 'api/consumption/analytics/anomalies?utility=gas');
+
+  const html = renderToStaticMarkup(<AnomalyHistory result={{ data: all }} filter="all" onFilter={() => {}} />);
+  assert.match(html, /Anomaly history/);
+  assert.match(html, /All utilities/);
+  assert.match(html, /Electricity/);
+  assert.match(html, /Water/);
+  assert.match(html, /Gas/);
+  assert.match(html, /30 kWh \/ 15 kWh/);
+  assert.match(html, /5 kWh \/ —/);
+  assert.match(html, /100% \(spike\)/);
+  assert.match(html, /sev-high/);
+  assert.match(html, /sev-medium/);
+  assert.match(html, /sev-low/);
+  assert.ok(html.indexOf('Mar 12, 2026') < html.indexOf('Mar 8, 2026'));
+
+  const empty: AnomalyHistoryData = { startDate: '2026-02-15', endDate: '2026-03-15', records: [] };
+  assert.match(
+    renderToStaticMarkup(<AnomalyHistory result={{ data: empty }} filter="gas" onFilter={() => {}} />),
+    /No consumption anomalies detected/,
+  );
+  assert.match(
+    renderToStaticMarkup(<AnomalyHistory result={{}} filter="all" onFilter={() => {}} />),
+    /Loading usage/,
+  );
+  assert.match(
+    renderToStaticMarkup(<AnomalyHistory result={{ error: 'offline' }} filter="all" onFilter={() => {}} />),
+    /Anomaly history unavailable/,
+  );
 });
