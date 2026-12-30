@@ -181,14 +181,22 @@ type RawPoint = {
 };
 
 export async function loadAnalytics(
-  base: string, interval: ChartInterval, utility: Utility, signal: AbortSignal,
+  base: string, interval: ChartInterval, utility: Filter, signal: AbortSignal,
+  startDate = '', endDate = '',
 ): Promise<AnalyticsChart> {
+  const params = new URLSearchParams();
+  if (utility !== 'all') params.set('utility', utility);
+  if (interval !== 'monthly') {
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+  }
+  const query = params.toString();
   const { data } = await request<{
     data: {
       startDate: string; endDate: string;
       series: Array<{ utility: Utility; unit: string; points: RawPoint[] }>;
     };
-  }>(base, `/analytics/${interval}?utility=${utility}`, signal);
+  }>(base, `/analytics/${interval}${query ? '?' + query : ''}`, signal);
 
   const series: ChartSeries[] = data.series.map(item => ({
     utility: item.utility,

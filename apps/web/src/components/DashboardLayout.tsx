@@ -6,6 +6,7 @@ import { NotificationCenter } from './NotificationCenter';
 import { ReminderManagement } from './ReminderManagement';
 import '@fontsource-variable/inter';
 import './analytics.css';
+import './advancedAnalytics.css';
 import './notifications.css';
 import './reminders.css';
 
