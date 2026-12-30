@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import OverviewSection, { type HealthStatus } from './OverviewSection';
+import AnalyticsDashboard from './AnalyticsDashboard';
+import '@fontsource-variable/inter';
+import './analytics.css';
 
 const NAV_ITEMS = [
   'Overview',
+  'Analytics',
   'User Management',
   'Role & Permissions',
   'Audit Logs',
@@ -59,7 +63,7 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
       {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 w-64 bg-slate-900 border-r border-slate-800 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full invisible lg:visible'
         }`}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-800">
@@ -90,6 +94,7 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             return (
               <button
                 key={item}
+                aria-current={isActive ? 'page' : undefined}
                 type="button"
                 onClick={() => {
                   setActiveNav(item);
@@ -146,8 +151,8 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Quick search..."
-              aria-label="Quick search"
+              placeholder={activeNav === 'Analytics' ? 'Search record notes…' : 'Quick search...'}
+              aria-label={activeNav === 'Analytics' ? 'Search record notes' : 'Quick search'}
               className="hidden sm:block w-48 md:w-64 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             <button
@@ -174,9 +179,11 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
         </header>
 
         {/* Content */}
-        <main className="flex-1 p-4 sm:p-6">
+        <main className={activeNav === 'Analytics' ? 'flex-1 flex min-w-0' : 'flex-1 p-4 sm:p-6'}>
           {activeNav === 'Overview' ? (
             <OverviewSection health={health} />
+          ) : activeNav === 'Analytics' ? (
+            <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} />
           ) : activeNav === 'System Monitoring' ? (
             <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
               <h2 className="text-lg font-semibold text-white">System Monitoring</h2>
