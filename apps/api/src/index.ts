@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { connectDatabase } from './config/db.js';
 import { validateEnv } from './config/env.js';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 const app = express();
 app.use(express.json());
@@ -21,6 +22,9 @@ async function start(): Promise<void> {
         timestamp: new Date().toISOString(),
       });
     });
+
+    app.use(notFoundHandler);
+    app.use(errorHandler);
 
     await connectDatabase(env.mongoUri);
     app.listen(env.port, () => {
