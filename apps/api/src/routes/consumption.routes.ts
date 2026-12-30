@@ -154,15 +154,74 @@ router.get('/analytics/compare', async (req: AuthRequest, res, next) => {
   }
 });
 
-function windowAverage(totals: Map<number, number>, end: number, size: 7 | 30) {
+function windowTotal(totals: Map<number, number>, end: number, size: 7 | 30) {
   let sum = 0;
   for (let i = end - size + 1; i <= end; i++) {
     const value = totals.get(i);
     if (value === undefined) return null;
     sum += value;
   }
-  return round(sum / size);
+  return sum;
 }
+
+function windowAverage(totals: Map<number, number>, end: number, size: 7 | 30) {
+  const sum = windowTotal(totals, end, size);
+  return sum === null ? null : round(sum / size);
+}
+
+function forecastSeries({ utility, unit, totals }: AnalyticsGroup, today: Date) {
+  const day = 86400000;
+  const weekdays = Array.from({ length: 7 }, () => ({ sum: 0, count: 0 }));
+  let sum = 0;
+  let recordedDays = 0;
+  for (let offset = -28; offset < 0; offset++) {
+    const value = totals.get(offset);
+    if (value === undefined) continue;
+    const weekday = weekdays[new Date(today.getTime() + offset * day).getUTCDay()];
+    weekday.sum += value;
+    weekday.count++;
+    sum += value;
+    recordedDays++;
+  }
+  if (recordedDays < 7) {
+    return { utility, unit, recordedDays, sevenDay: null, thirtyDay: null };
+  }
+
+  const points = Array.from({ length: 30 }, (_, i) => {
+    const date = new Date(today.getTime() + (i + 1) * day);
+    const weekday = weekdays[date.getUTCDay()];
+    const predictedUsage = weekday.count >= 2 ? weekday.sum / weekday.count : sum / recordedDays;
+    return { date: date.toISOString().slice(0, 10), predictedUsage: round(predictedUsage) };
+  });
+  function horizon(size: 7 | 30) {
+    const daily = points.slice(0, size);
+    const total = round(daily.reduce((acc, point) => acc + point.predictedUsage, 0));
+    const baseline = windowTotal(totals, -1, size);
+    const previousTotal = baseline === null ? null : round(baseline);
+    return { points: daily, total, previousTotal, ...comparison(total, previousTotal) };
+  }
+  return { utility, unit, recordedDays, sevenDay: horizon(7), thirtyDay: horizon(30) };
+}
+
+router.get('/analytics/forecast', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { utility } = req.query;
+    if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
+      throw new AppError('Choose electricity, water or gas.', 400);
+    }
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    // The two oldest days are used only for the 30-day comparison.
+    const groups = await analyticsGroups(user, utility, {
+      periodStart: { $gte: new Date(today.getTime() - 30 * 86400000), $lt: today },
+    }, today, 1);
+    const series = Array.from(groups.values(), group => forecastSeries(group, today));
+    res.json({ data: { series } });
+  } catch (error) {
+    next(error);
+  }
+});
 
 function movingTrend(totals: Map<number, number>, index: number, size: 7 | 30) {
   const movingAverage = windowAverage(totals, index, size);
