@@ -280,6 +280,75 @@ router.get('/due-dates', async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/bills/history
+ * Returns historical bills with optional account, type, year, or date range filters and summary stats.
+ */
+router.get('/history', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      res.status(400).json({ error: 'A valid userId query parameter is required.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { userId };
+
+    if (typeof req.query.utilityAccountId === 'string' && req.query.utilityAccountId.trim()) {
+      const accountId = req.query.utilityAccountId.trim();
+      if (!isValidObjectId(accountId)) {
+        res.status(400).json({ error: 'Invalid utilityAccountId.' });
+        return;
+      }
+      filter.utilityAccountId = accountId;
+    }
+
+    const utilityType = typeof req.query.utilityType === 'string' ? req.query.utilityType.trim().toLowerCase() : '';
+    if (utilityType) {
+      if (!UTILITY_TYPES.includes(utilityType as (typeof UTILITY_TYPES)[number])) {
+        res.status(400).json({ error: `utilityType must be one of: ${UTILITY_TYPES.join(', ')}.` });
+        return;
+      }
+      filter.utilityType = utilityType;
+    }
+
+    const dateRange: Record<string, Date> = {};
+    const year = typeof req.query.year === 'string' ? Number.parseInt(req.query.year, 10) : NaN;
+    if (!Number.isNaN(year) && year >= 1970 && year <= 2100) {
+      dateRange.$gte = new Date(Date.UTC(year, 0, 1));
+      dateRange.$lte = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+    } else {
+      const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
+      const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
+      if (from && !Number.isNaN(Date.parse(from))) dateRange.$gte = new Date(from);
+      if (to && !Number.isNaN(Date.parse(to))) dateRange.$lte = new Date(to);
+    }
+    if (Object.keys(dateRange).length > 0) filter.dueDate = dateRange;
+
+    const history = await Bill.find(filter)
+      .populate('utilityAccountId', 'name provider utilityType accountNumber')
+      .sort({ dueDate: -1 })
+      .lean();
+
+    const totalAmount = history.reduce((acc, b) => acc + b.amount, 0);
+    const paidAmount = history.filter((b) => b.status === 'paid').reduce((acc, b) => acc + b.amount, 0);
+    const averageAmount = history.length > 0 ? Number((totalAmount / history.length).toFixed(2)) : 0;
+
+    res.status(200).json({
+      data: history,
+      summary: {
+        count: history.length,
+        totalAmount: Number(totalAmount.toFixed(2)),
+        paidAmount: Number(paidAmount.toFixed(2)),
+        averageAmount,
+      },
+    });
+  } catch (error: unknown) {
+    console.error('Failed to fetch bill history:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to fetch bill history.' });
+  }
+});
+
+/**
  * GET /api/bills/:id
  * Fetches details for a single bill by ID.
  */
