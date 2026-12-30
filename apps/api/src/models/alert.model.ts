@@ -1,0 +1,32 @@
+import { Schema, model, models, type InferSchemaType, type Model } from 'mongoose';
+
+export const ALERT_CATEGORIES = [
+  'UPCOMING_BILL', 'OVERDUE_BILL', 'HIGH_CONSUMPTION', 'USAGE_ANOMALY', 'GENERAL',
+] as const;
+export type AlertCategory = (typeof ALERT_CATEGORIES)[number];
+
+export const ALERT_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH'] as const;
+export type AlertPriority = (typeof ALERT_PRIORITIES)[number];
+
+const alertSchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    title: { type: String, required: true, trim: true },
+    message: { type: String, required: true, trim: true },
+    category: { type: String, enum: ALERT_CATEGORIES, required: true },
+    priority: { type: String, enum: ALERT_PRIORITIES, required: true },
+    isRead: { type: Boolean, default: false, required: true },
+    readAt: { type: Date },
+    expiresAt: { type: Date },
+    billId: { type: Schema.Types.ObjectId, ref: 'Bill' },
+    consumptionId: { type: Schema.Types.ObjectId, ref: 'Consumption' },
+  },
+  { timestamps: true, versionKey: false }
+);
+
+alertSchema.index({ userId: 1, createdAt: -1 });
+alertSchema.index({ userId: 1, isRead: 1, createdAt: -1 });
+
+export type IAlert = InferSchemaType<typeof alertSchema>;
+export const Alert: Model<IAlert> =
+  (models.Alert as Model<IAlert> | undefined) ?? model<IAlert>('Alert', alertSchema);
