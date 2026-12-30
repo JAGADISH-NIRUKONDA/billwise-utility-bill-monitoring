@@ -326,4 +326,35 @@ router.patch('/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
+/**
+ * DELETE /api/bills/:id
+ * Deletes a bill by ID.
+ */
+router.delete('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const deleted = await Bill.findOneAndDelete(filter);
+    if (!deleted) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    res.status(200).json({ message: 'Bill deleted.', data: { id: deleted._id } });
+  } catch (error: unknown) {
+    console.error('Failed to delete bill:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to delete bill.' });
+  }
+});
+
 export default router;
