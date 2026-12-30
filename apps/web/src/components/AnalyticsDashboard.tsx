@@ -282,6 +282,94 @@ export function UtilityComparison({ result }: { result: Resource<ComparisonData>
   </section>;
 }
 
+type EfficiencyState = {
+  status: 'improved' | 'stable' | 'increased' | null;
+  label: string;
+  detail: string;
+};
+
+export function getEfficiencyState(item: ComparisonItem): EfficiencyState {
+  const { currentTotal, previousTotal, percentageChange, trend, unit } = item;
+  if (currentTotal === null) {
+    return { status: null, label: 'No data', detail: 'No current-month readings' };
+  }
+  if (previousTotal === null) {
+    return { status: null, label: 'No baseline', detail: 'No previous-month data' };
+  }
+  if (previousTotal === 0) {
+    if (currentTotal === 0) {
+      return { status: 'stable', label: 'Stable', detail: '0% vs previous month' };
+    }
+    return { status: 'increased', label: 'Increased', detail: `+${format.format(currentTotal)} ${unit} from 0 ${unit}` };
+  }
+  const pct = percentageChange !== null && Number.isFinite(percentageChange)
+    ? percentageChange
+    : Number((((currentTotal - previousTotal) / previousTotal) * 100).toFixed(2));
+  const resolved = trend ?? (currentTotal < previousTotal ? 'decrease' : currentTotal > previousTotal ? 'increase' : 'unchanged');
+  if (resolved === 'decrease') {
+    return { status: 'improved', label: 'Improved', detail: `${format.format(Math.abs(pct))}% lower usage` };
+  }
+  if (resolved === 'increase') {
+    return { status: 'increased', label: 'Increased', detail: `+${format.format(Math.abs(pct))}% higher usage` };
+  }
+  return { status: 'stable', label: 'Stable', detail: '0% change vs previous month' };
+}
+
+function EfficiencyMetric({ item }: { item: ComparisonItem }) {
+  const eff = getEfficiencyState(item);
+  const Icon = eff.status === 'improved' ? ArrowDownRight : eff.status === 'increased' ? ArrowUpRight : Minus;
+  return <div className="an-metric">
+    <div className="an-eff-row">
+      <span className={`an-eff-badge ${eff.status ? 'eff-' + eff.status : 'eff-neutral'}`}>
+        <Icon size={14} aria-hidden />{eff.label}
+      </span>
+      <span className="an-eff-detail">{eff.detail}</span>
+    </div>
+    <div className="an-avg">
+      Current vs prior{' '}
+      <strong>
+        {item.currentTotal === null ? '—' : `${format.format(item.currentTotal)} ${item.unit}`}
+        {' / '}
+        {item.previousTotal === null ? '—' : `${format.format(item.previousTotal)} ${item.unit}`}
+      </strong>
+    </div>
+  </div>;
+}
+
+export function UsageEfficiency({ result }: { result: Resource<ComparisonData> }) {
+  const loading = !result.error && !result.data;
+  const currentPeriod = result.data?.periods.find(p => p.period === 'current');
+  const baselinePeriod = result.data?.periods.find(p => p.period === 'baseline');
+  const rangeLabel = currentPeriod && baselinePeriod
+    ? `${date.format(new Date(currentPeriod.startDate + 'T00:00:00Z'))} – ${date.format(new Date(currentPeriod.endDate + 'T00:00:00Z'))} vs ${date.format(new Date(baselinePeriod.startDate + 'T00:00:00Z'))} – ${date.format(new Date(baselinePeriod.endDate + 'T00:00:00Z'))} · Reduced usage indicates improvement`
+    : 'Equivalent period comparison · Reduced usage indicates improvement';
+
+  return <section className="an-comparison" aria-label="Usage efficiency indicators">
+    <div className="an-section-head">
+      <div>
+        <h3>Usage efficiency indicators</h3>
+        <p className="an-section-sub">{rangeLabel}</p>
+      </div>
+    </div>
+    <div className="an-grid" aria-busy={loading}>
+      {utilities.map(utility => {
+        const items = result.data?.items.filter(item => item.utility === utility) ?? [];
+        return <article key={utility} className={'an-card ' + utility}>
+          <svg className="an-contours" viewBox="0 0 180 110" fill="none" aria-hidden>
+            {Array.from({ length: 12 }, (_, i) => <path key={i} stroke="currentColor"
+              d={`M0 ${-25 + i * 4} C90 ${-30 + i * 3}, 60 ${115 - i * 5}, 185 ${99 - i * 6}`} />)}
+          </svg>
+          <h3><Badge utility={utility} />{labels[utility]}</h3>
+          {result.error ? <p className="an-unavailable">Efficiency indicators unavailable</p>
+            : !result.data ? <Skeleton />
+            : items.length ? items.map(item => <EfficiencyMetric key={item.unit} item={item} />)
+            : <p className="an-unavailable">No comparison data</p>}
+        </article>;
+      })}
+    </div>
+  </section>;
+}
+
 export function ConsumptionChart({
   result, utility, interval, onUtility, onInterval, defaultHoveredIndex = null,
 }: {
@@ -897,6 +985,7 @@ export default function AnalyticsDashboard({
       <ConsumptionChart result={chart} utility={chartUtility} interval={chartInterval}
         onUtility={setChartUtility} onInterval={setChartInterval} />
       <UtilityComparison result={comparison} />
+      <UsageEfficiency result={comparison} />
       <PeakUsage
         result={peakUsage}
         startDate={peakStart}

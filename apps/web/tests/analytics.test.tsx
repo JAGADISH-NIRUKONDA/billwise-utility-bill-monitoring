@@ -3,8 +3,9 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AnalyticsDashboard, {
-  ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, KpiCard,
-  NotificationPreferencesPanel, PeakUsage, Records, SmartAlerts, UtilityComparison, WaterHistory,
+  ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, getEfficiencyState, KpiCard,
+  NotificationPreferencesPanel, PeakUsage, Records, SmartAlerts, UsageEfficiency, UtilityComparison,
+  WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
   buildConsumptionCsv, consumptionExportFilename, defaultNotificationPreferences, escapeCsvCell,
@@ -779,4 +780,62 @@ test('peak usage detection finds peaks, handles zero average, highlights peak re
     ),
     /No daily readings in range/,
   );
+});
+
+test('usage efficiency indicators render improved, stable, increased, zero-baseline and missing states', () => {
+  const data: ComparisonData = {
+    periods: [
+      { period: 'current', startDate: '2026-03-01', endDate: '2026-03-15', days: 15 },
+      { period: 'baseline', startDate: '2026-02-01', endDate: '2026-02-15', days: 15 },
+    ],
+    items: [
+      {
+        utility: 'electricity', unit: 'kWh',
+        currentTotal: 80, previousTotal: 100, absoluteDifference: 20, percentageChange: -20, trend: 'decrease',
+      },
+      {
+        utility: 'water', unit: 'L',
+        currentTotal: 500, previousTotal: 500, absoluteDifference: 0, percentageChange: 0, trend: 'unchanged',
+      },
+      {
+        utility: 'gas', unit: 'kg',
+        currentTotal: 15, previousTotal: 0, absoluteDifference: 15, percentageChange: null, trend: 'increase',
+      },
+    ],
+  };
+
+  assert.equal(getEfficiencyState(data.items[0]).status, 'improved');
+  assert.equal(getEfficiencyState(data.items[1]).status, 'stable');
+  assert.equal(getEfficiencyState(data.items[2]).status, 'increased');
+  assert.equal(getEfficiencyState({
+    utility: 'gas', unit: 'm³', currentTotal: 0, previousTotal: 0,
+    absoluteDifference: 0, percentageChange: null, trend: 'unchanged',
+  }).status, 'stable');
+
+  const html = renderToStaticMarkup(<UsageEfficiency result={{ data }} />);
+  assert.match(html, /Usage efficiency indicators/);
+  assert.match(html, /eff-improved/);
+  assert.match(html, /Improved/);
+  assert.match(html, /20% lower usage/);
+  assert.match(html, /eff-stable/);
+  assert.match(html, /Stable/);
+  assert.match(html, /eff-increased/);
+  assert.match(html, /Increased/);
+  assert.match(html, /\+15 kg from 0 kg/);
+  assert.doesNotMatch(html, /Infinity|NaN/);
+
+  const missingData: ComparisonData = {
+    periods: data.periods,
+    items: [
+      {
+        utility: 'electricity', unit: 'kWh', currentTotal: null, previousTotal: 100,
+        absoluteDifference: null, percentageChange: null, trend: null,
+      },
+    ],
+  };
+  const missingHtml = renderToStaticMarkup(<UsageEfficiency result={{ data: missingData }} />);
+  assert.match(missingHtml, /No current-month readings/);
+  assert.match(missingHtml, /No comparison data/);
+  assert.match(renderToStaticMarkup(<UsageEfficiency result={{}} />), /Loading usage/);
+  assert.match(renderToStaticMarkup(<UsageEfficiency result={{ error: 'offline' }} />), /Efficiency indicators unavailable/);
 });

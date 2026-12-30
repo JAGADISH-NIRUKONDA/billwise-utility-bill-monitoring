@@ -126,6 +126,16 @@
   font-size: 11px; font-weight: 650; color: var(--gas);
   background: color-mix(in srgb, var(--gas) 14%, transparent);
 }
+.an-eff-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+.an-eff-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 650;
+}
+.an-eff-badge.eff-improved { color: #34d399; background: color-mix(in srgb, #34d399 14%, transparent); }
+.an-eff-badge.eff-stable, .an-eff-badge.eff-neutral { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.an-eff-badge.eff-increased { color: var(--gas); background: color-mix(in srgb, var(--gas) 14%, transparent); }
+.analytics.an-light .an-eff-badge.eff-improved { color: #15803d; }
+.an-eff-detail { color: var(--ink); font-size: 13px; font-weight: 600; }
 .an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
 .an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .an-chart-loading { padding: 24px; }
