@@ -323,11 +323,69 @@ export function readingQuantity(quantity: Reading['quantity']): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function loadRecords(base: string, filter: Filter, search: string, page: number, signal: AbortSignal) {
+export function loadRecords(
+  base: string, filter: Filter, search: string, page: number, signal: AbortSignal,
+  startDate = '', endDate = '',
+) {
   const params = new URLSearchParams({ sort: 'newest', limit: '6', page: String(page) });
   if (filter !== 'all') params.set('utility', filter);
   if (search.trim()) params.set('search', search.trim());
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
   return request<RecordsPage>(base, '?' + params, signal);
+}
+
+export function escapeCsvCell(value: unknown): string {
+  const raw = value == null ? '' : String(value);
+  const safe = /^[\t\r ]*[=+\-@]|^[\t\r]/.test(raw) ? "'" + raw : raw;
+  return /[",\r\n]/.test(safe) || safe !== safe.trim()
+    ? '"' + safe.replace(/"/g, '""') + '"'
+    : safe;
+}
+
+export function buildConsumptionCsv(records: Reading[]): string {
+  const header = ['Date', 'Utility Type', 'Consumption Value', 'Unit', 'Notes'].map(escapeCsvCell).join(',');
+  const rows = records.map(row => [
+    row.periodStart.slice(0, 10),
+    row.utility,
+    readingQuantity(row.quantity),
+    row.unit,
+    row.notes ?? '',
+  ].map(escapeCsvCell).join(','));
+  return [header, ...rows].join('\r\n');
+}
+
+export function consumptionExportFilename(filter: Filter, now = new Date()): string {
+  return `billwise-consumption-${filter}-${now.toISOString().slice(0, 10)}.csv`;
+}
+
+export async function exportConsumptionCsv(
+  base: string, filter: Filter, search: string, startDate: string, endDate: string, signal?: AbortSignal,
+): Promise<{ csv: string; filename: string; count: number }> {
+  const abortSignal = signal ?? new AbortController().signal;
+  const params = new URLSearchParams({ sort: 'newest', limit: '100', page: '1' });
+  if (filter !== 'all') params.set('utility', filter);
+  if (search.trim()) params.set('search', search.trim());
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+
+  const first = await request<RecordsPage>(base, '?' + params, abortSignal);
+  let records = first.data;
+  if (first.pagination.totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: Math.min(first.pagination.totalPages - 1, 9) }, (_, i) => {
+        const nextParams = new URLSearchParams(params);
+        nextParams.set('page', String(i + 2));
+        return request<RecordsPage>(base, '?' + nextParams, abortSignal);
+      }),
+    );
+    records = [first.data, ...rest.map(r => r.data)].flat();
+  }
+  return {
+    csv: buildConsumptionCsv(records),
+    filename: consumptionExportFilename(filter),
+    count: records.length,
+  };
 }
 
 function normalizedHistoryValue(utility: Utility, row: Reading): { value: number; unit: string } {

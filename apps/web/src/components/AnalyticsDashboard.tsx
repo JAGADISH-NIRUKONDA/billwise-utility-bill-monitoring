@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
-  CircleAlert, Clock, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Upload, X, Zap,
+  CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun, Upload, X, Zap,
 } from 'lucide-react';
 import {
-  importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
+  exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadComparison,
   loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
   loadWaterHistory, readingQuantity, saveNotificationPreferences, utilities,
   type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart, type ChartInterval,
@@ -561,9 +561,10 @@ export function GasHistory(props: UsageHistoryProps) {
   return <UtilityUsageHistory utility="gas" title="Gas usage history" unit="" {...props} />;
 }
 
-export function Records({ result, page, onPage }: {
-  result: Resource<RecordsPage>; page: number; onPage: (page: number) => void;
+export function Records({ result, page, onPage, invalidRange = false }: {
+  result: Resource<RecordsPage>; page: number; onPage: (page: number) => void; invalidRange?: boolean;
 }) {
+  if (invalidRange) return <p className="an-empty"><CircleAlert aria-hidden />Start date must not exceed end date</p>;
   if (result.error) return <p className="an-empty"><CircleAlert aria-hidden />Records unavailable</p>;
   if (!result.data) return <Skeleton />;
   const { data, pagination } = result.data;
@@ -628,12 +629,16 @@ export default function AnalyticsDashboard({
   const [waterEnd, setWaterEnd] = useState('');
   const [gasStart, setGasStart] = useState('');
   const [gasEnd, setGasEnd] = useState('');
+  const [recordsStart, setRecordsStart] = useState('');
+  const [recordsEnd, setRecordsEnd] = useState('');
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState(search);
   const [refresh, setRefresh] = useState(0);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [importResult, setImportResult] = useState<CsvImportResult | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [light, setLight] = useState(() => localStorage.getItem('billwise-analytics-theme') === 'light');
   useEffect(() => {
@@ -679,12 +684,18 @@ export default function AnalyticsDashboard({
     }
     return loadGasHistory(apiBase, gasStart, gasEnd, signal);
   }, [apiBase, gasStart, gasEnd, gasRangeInvalid]), refresh);
-  const records = useResource(useCallback((signal: AbortSignal) =>
-    loadRecords(apiBase, filter, query, page, signal), [apiBase, filter, query, page]), refresh);
+  const recordsRangeInvalid = Boolean(recordsStart && recordsEnd && recordsStart > recordsEnd);
+  const records = useResource(useCallback((signal: AbortSignal) => {
+    if (recordsRangeInvalid) {
+      return Promise.resolve({ data: [], pagination: { totalRecords: 0, totalPages: 0 } });
+    }
+    return loadRecords(apiBase, filter, query, page, signal, recordsStart, recordsEnd);
+  }, [apiBase, filter, query, page, recordsStart, recordsEnd, recordsRangeInvalid]), refresh);
   const summaries = { electricity, water, gas };
   const resources = [electricity, water, gas, chart, comparison, alerts, electricityHistory, waterHistory, gasHistory, records];
   const loading = resources.some(item => !item.error && !item.data);
-  const error = resources.find(item => item.error)?.error;
+  const error = exportError || resources.find(item => item.error)?.error;
+  const canExport = Boolean(!recordsRangeInvalid && records.data && records.data.data.length > 0);
 
   const handleCsvSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -702,6 +713,29 @@ export default function AnalyticsDashboard({
       setImportError(err instanceof Error ? err.message : 'Could not import CSV file.');
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleCsvExport = async () => {
+    if (!canExport) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const { csv, filename } = await exportConsumptionCsv(apiBase, filter, query, recordsStart, recordsEnd);
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Could not export CSV file.');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -766,12 +800,32 @@ export default function AnalyticsDashboard({
       />
       <section className="an-records" aria-label="Recent records">
         <div className="an-head"><h3>Recent records</h3>
-          <div className="an-filters" role="group" aria-label="Filter records by utility">
-            {(['all', ...utilities] as const).map(item => <button key={item} aria-pressed={filter === item}
-              onClick={() => { setFilter(item); setPage(1); }}>{labels[item]}</button>)}
+          <div className="an-records-controls">
+            <div className="an-filters" role="group" aria-label="Filter records by utility">
+              {(['all', ...utilities] as const).map(item => <button key={item} aria-pressed={filter === item}
+                onClick={() => { setFilter(item); setPage(1); }}>{labels[item]}</button>)}
+            </div>
+            <div className="an-date-range" role="group" aria-label="Filter records by date range">
+              <label className="an-date-field">
+                <span>From</span>
+                <input type="date" aria-label="Records from date" value={recordsStart} max={recordsEnd || undefined}
+                  onChange={e => { setRecordsStart(e.target.value); setPage(1); }} />
+              </label>
+              <label className="an-date-field">
+                <span>To</span>
+                <input type="date" aria-label="Records to date" value={recordsEnd} min={recordsStart || undefined}
+                  onChange={e => { setRecordsEnd(e.target.value); setPage(1); }} />
+              </label>
+              {(recordsStart || recordsEnd) && (
+                <button type="button" onClick={() => { setRecordsStart(''); setRecordsEnd(''); setPage(1); }}>Clear</button>
+              )}
+            </div>
+            <button type="button" onClick={handleCsvExport} disabled={exporting || !canExport}>
+              <Download size={16} aria-hidden />{exporting ? 'Exporting…' : 'Export CSV'}
+            </button>
           </div>
         </div>
-        <div aria-live="polite"><Records result={records} page={page} onPage={setPage} /></div>
+        <div aria-live="polite"><Records result={records} page={page} onPage={setPage} invalidRange={recordsRangeInvalid} /></div>
       </section>
     </div>
   </section>;
