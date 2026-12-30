@@ -30,10 +30,38 @@
 .analytics .an-refresh { padding-inline: 17px; background: #1961e5; border-color: transparent; color: white; }
 .analytics .an-refresh:hover:not(:disabled) { color: white; background: #104fc8; }
 .an-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(12px,1.6vw,22px); margin: 26px 0; }
-.an-card, .an-records {
+.an-card, .an-chart-card, .an-records {
   position: relative; overflow: hidden; border-radius: 19px; box-shadow: var(--shadow);
   border: 1px solid var(--line); background: var(--panel);
 }
+.an-chart-card { margin-bottom: 26px; }
+.an-chart-sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.an-chart-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.an-chart-loading { padding: 24px; }
+.an-chart-body { position: relative; padding: 8px 24px 18px; border-top: 1px solid var(--line); }
+.an-chart-svg { display: block; width: 100%; height: 220px; color: var(--accent); overflow: visible; }
+.an-grid-line { stroke: var(--line); stroke-dasharray: 3 4; }
+.an-axis-label { fill: var(--muted); font-size: 11px; }
+.an-col-hit { fill: transparent; }
+.an-col-highlight { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
+.an-bar-group { cursor: pointer; outline: none; }
+.an-bar { opacity: .82; transition: opacity .15s ease; }
+.an-bar-group.is-active .an-bar { opacity: 1; }
+.an-bar-missing { stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 3; }
+.an-bar-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.an-tooltip {
+  position: absolute; top: 10px; z-index: 2; pointer-events: none;
+  display: flex; flex-direction: column; gap: 2px; min-width: 132px;
+  padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--sub); box-shadow: var(--shadow); font-size: 12px;
+}
+.an-tooltip.center { transform: translateX(-50%); }
+.an-tooltip.left { transform: translateX(-10%); }
+.an-tooltip.right { transform: translateX(-90%); }
+.an-tooltip-date { color: var(--muted); font-size: 11px; }
+.an-tooltip-val { color: var(--ink); font-size: 14px; font-weight: 700; }
+.an-tooltip .increase { color: var(--gas); font-size: 11px; font-weight: 600; }
+.an-tooltip .decrease { color: var(--teal); font-size: 11px; font-weight: 600; }
 .electricity { --accent: var(--blue); }
 .water { --accent: var(--teal); }
 .gas { --accent: var(--gas); }
@@ -100,7 +128,10 @@
   .an-card { padding: 18px; }
   .an-total { margin-top: 10px; }
   .an-avg { margin-top: 12px; padding-top: 12px; }
-  .an-head .an-filters { width: 100%; display: grid; grid-template-columns: repeat(4,1fr); }
+  .an-records .an-head .an-filters { width: 100%; display: grid; grid-template-columns: repeat(4,1fr); }
+  .an-chart-controls { width: 100%; }
+  .an-chart-controls .an-filters { width: 100%; display: grid; grid-template-columns: repeat(3,1fr); }
+  .an-chart-body { padding: 8px 14px 14px; }
   .an-filters button { padding-inline: 2px; font-size: 11px; }
   .an-records thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
   .an-records :is(table, tbody) { display: block; }
