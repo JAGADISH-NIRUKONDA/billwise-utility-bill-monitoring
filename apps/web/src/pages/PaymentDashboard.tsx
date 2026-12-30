@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PaymentStatusBadge from '../components/PaymentStatusBadge';
 import {
   fetchPaymentDetails,
   fetchPaymentHistory,
@@ -7,16 +8,8 @@ import {
   type PaginationMeta,
   type PaymentMethodOption,
   type PaymentRecord,
-  type PaymentStatus,
   type RelatedBill,
 } from '../services/paymentApi';
-
-const STATUS_BADGE_CLASSES: Record<PaymentStatus, string> = {
-  successful: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
-  pending: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
-  failed: 'bg-rose-500/15 text-rose-300 ring-rose-500/30',
-  refunded: 'bg-slate-500/20 text-slate-300 ring-slate-500/30',
-};
 
 function formatCurrency(amount: number, currency = 'USD'): string {
   try {
@@ -331,11 +324,7 @@ export default function PaymentDashboard() {
                           {formatDate(payment.paymentDate)}
                         </td>
                         <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ring-inset ${STATUS_BADGE_CLASSES[payment.status]}`}
-                          >
-                            {payment.status}
-                          </span>
+                          <PaymentStatusBadge status={payment.status} />
                         </td>
                         <td className="px-4 py-3 text-right space-x-2">
                           <button
@@ -435,7 +424,9 @@ export default function PaymentDashboard() {
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-400">Status</dt>
-                    <dd className="capitalize text-slate-100">{selectedPayment.status}</dd>
+                    <dd>
+                      <PaymentStatusBadge status={selectedPayment.status} />
+                    </dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-slate-400">Payment Date</dt>
