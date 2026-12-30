@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import PaymentMethodIcon from '../components/PaymentMethodIcon';
 import PaymentStatusBadge from '../components/PaymentStatusBadge';
 import {
   fetchPaymentDetails,
@@ -319,7 +320,9 @@ export default function PaymentDashboard() {
                         <td className="px-4 py-3 font-medium text-slate-100">
                           {formatCurrency(payment.amount, payment.currency)}
                         </td>
-                        <td className="px-4 py-3 text-slate-300">{methodLabel}</td>
+                        <td className="px-4 py-3 text-slate-300">
+                          <PaymentMethodIcon method={payment.paymentMethod} label={methodLabel} />
+                        </td>
                         <td className="px-4 py-3 text-slate-300">
                           {formatDate(payment.paymentDate)}
                         </td>
@@ -418,8 +421,13 @@ export default function PaymentDashboard() {
                   <div className="flex justify-between">
                     <dt className="text-slate-400">Method</dt>
                     <dd className="text-slate-100">
-                      {methodLabelMap.get(selectedPayment.paymentMethod) ??
-                        selectedPayment.paymentMethod}
+                      <PaymentMethodIcon
+                        method={selectedPayment.paymentMethod}
+                        label={
+                          methodLabelMap.get(selectedPayment.paymentMethod) ??
+                          selectedPayment.paymentMethod
+                        }
+                      />
                     </dd>
                   </div>
                   <div className="flex justify-between">
