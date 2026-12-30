@@ -55,6 +55,13 @@ export type Reading = {
   quantity: number | string | { $numberDecimal: string }; unit: string; notes?: string;
 };
 export type RecordsPage = { data: Reading[]; pagination: { totalRecords: number; totalPages: number } };
+export type ElectricityHistoryData = {
+  records: Reading[];
+  totalKWh: number;
+  totalRecords: number;
+  startDate: string;
+  endDate: string;
+};
 
 const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fullDay = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -297,9 +304,44 @@ export function saveNotificationPreferences(
   return { ...prefs };
 }
 
+export function readingQuantity(quantity: Reading['quantity']): number {
+  const value = typeof quantity === 'object' ? quantity.$numberDecimal : quantity;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function loadRecords(base: string, filter: Filter, search: string, page: number, signal: AbortSignal) {
   const params = new URLSearchParams({ sort: 'newest', limit: '6', page: String(page) });
   if (filter !== 'all') params.set('utility', filter);
   if (search.trim()) params.set('search', search.trim());
   return request<RecordsPage>(base, '?' + params, signal);
+}
+
+export async function loadElectricityHistory(
+  base: string, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<ElectricityHistoryData> {
+  const params = new URLSearchParams({ sort: 'newest', limit: '100', page: '1', utility: 'electricity' });
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+  const first = await request<RecordsPage>(base, '?' + params, signal);
+  let records = first.data;
+  if (first.pagination.totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: Math.min(first.pagination.totalPages - 1, 9) }, (_, i) => {
+        const nextParams = new URLSearchParams(params);
+        nextParams.set('page', String(i + 2));
+        return request<RecordsPage>(base, '?' + nextParams, signal);
+      }),
+    );
+    records = [first.data, ...rest.map(r => r.data)].flat();
+  }
+  const sorted = [...records].sort((a, b) => Date.parse(b.periodStart) - Date.parse(a.periodStart));
+  const totalKWh = Number(sorted.reduce((sum, row) => sum + readingQuantity(row.quantity), 0).toPrecision(15));
+  return {
+    records: sorted,
+    totalKWh,
+    totalRecords: first.pagination.totalRecords,
+    startDate,
+    endDate,
+  };
 }

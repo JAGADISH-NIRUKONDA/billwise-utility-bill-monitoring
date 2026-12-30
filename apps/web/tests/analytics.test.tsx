@@ -3,13 +3,15 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  ConsumptionChart, KpiCard, NotificationPreferencesPanel, Records, SmartAlerts, UtilityComparison,
+  ConsumptionChart, ElectricityHistory, KpiCard, NotificationPreferencesPanel, Records,
+  SmartAlerts, UtilityComparison,
 } from '../src/components/AnalyticsDashboard';
 import {
   defaultNotificationPreferences, loadAlerts, loadAnalytics, loadComparison,
-  loadNotificationPreferences, loadRecords, loadSummary, notificationPreferencesKey,
-  saveNotificationPreferences,
-  type AlertsData, type AnalyticsChart, type ComparisonData, type NotificationPreferences, type RecordsPage,
+  loadElectricityHistory, loadNotificationPreferences, loadRecords, loadSummary,
+  notificationPreferencesKey, saveNotificationPreferences,
+  type AlertsData, type AnalyticsChart, type ComparisonData, type ElectricityHistoryData,
+  type NotificationPreferences, type RecordsPage,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -365,4 +367,79 @@ test('notification preferences persist per user and render toggles, save button 
       (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
     }
   }
+});
+
+test('electricity usage history fetches filtered records, sorts latest first, totals kWh and handles empty state', async t => {
+  const payload: RecordsPage = {
+    data: [
+      {
+        _id: 'e1', utility: 'electricity', periodStart: '2026-03-02', periodEnd: '2026-03-02',
+        quantity: { $numberDecimal: '12.5' }, unit: 'kWh', notes: 'Older reading',
+      },
+      {
+        _id: 'e2', utility: 'electricity', periodStart: '2026-03-10', periodEnd: '2026-03-10',
+        quantity: 20.25, unit: 'kWh', notes: 'Latest reading',
+      },
+    ],
+    pagination: { totalRecords: 2, totalPages: 1 },
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+  const data = await loadElectricityHistory(base, '2026-03-01', '2026-03-15', signal);
+
+  assert.equal(
+    requests.mock.calls[0].arguments[0],
+    base + 'api/consumption?sort=newest&limit=100&page=1&utility=electricity&startDate=2026-03-01&endDate=2026-03-15',
+  );
+  assert.equal(requests.mock.calls[0].arguments[1]?.credentials, 'include');
+  assert.equal(data.records[0]._id, 'e2');
+  assert.equal(data.records[1]._id, 'e1');
+  assert.equal(data.totalKWh, 32.75);
+
+  const html = renderToStaticMarkup(
+    <ElectricityHistory
+      result={{ data }}
+      startDate="2026-03-01"
+      endDate="2026-03-15"
+      onStartDate={() => {}}
+      onEndDate={() => {}}
+      onClear={() => {}}
+    />,
+  );
+  assert.match(html, /Electricity usage history/);
+  assert.match(html, /32\.75 kWh/);
+  assert.match(html, /20\.25 kWh/);
+  assert.match(html, /12\.5 kWh/);
+  assert.ok(html.indexOf('Mar 10, 2026') < html.indexOf('Mar 2, 2026'));
+
+  const emptyData: ElectricityHistoryData = {
+    records: [], totalKWh: 0, totalRecords: 0, startDate: '2026-03-01', endDate: '2026-03-05',
+  };
+  assert.match(
+    renderToStaticMarkup(
+      <ElectricityHistory
+        result={{ data: emptyData }}
+        startDate="2026-03-01"
+        endDate="2026-03-05"
+        onStartDate={() => {}}
+        onEndDate={() => {}}
+        onClear={() => {}}
+      />,
+    ),
+    /No electricity consumption records for this period/,
+  );
+
+  assert.match(
+    renderToStaticMarkup(
+      <ElectricityHistory
+        result={{ data: emptyData }}
+        startDate="2026-03-10"
+        endDate="2026-03-05"
+        onStartDate={() => {}}
+        onEndDate={() => {}}
+        onClear={() => {}}
+        invalidRange
+      />,
+    ),
+    /Start date must not exceed end date/,
+  );
 });
