@@ -131,7 +131,14 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             >
               Menu
             </button>
-            <h1 className="text-lg font-semibold text-white truncate">{activeNav}</h1>
+            <div>
+              <p className="text-[11px] text-slate-400 leading-none mb-0.5">
+                Admin / <span className="text-slate-300">{activeNav}</span>
+              </p>
+              <h1 className="text-lg font-semibold text-white truncate leading-tight">
+                {activeNav}
+              </h1>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
