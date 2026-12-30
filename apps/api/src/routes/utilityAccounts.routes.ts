@@ -14,10 +14,63 @@ type AuthRequest = Request & { user?: { id?: string } };
 function getUserId(req: AuthRequest): string | undefined {
   const fromAuth = req.user?.id;
   if (typeof fromAuth === 'string' && fromAuth.trim()) return fromAuth.trim();
+  const fromQuery = req.query?.userId;
+  if (typeof fromQuery === 'string' && fromQuery.trim()) return fromQuery.trim();
   const fromBody = req.body?.userId;
   if (typeof fromBody === 'string' && fromBody.trim()) return fromBody.trim();
   return undefined;
 }
+
+/**
+ * GET /api/utility-accounts
+ * Lists utility accounts for a user with optional type, status, and search filters.
+ */
+router.get('/', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      res.status(400).json({ error: 'A valid userId query parameter is required.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { userId };
+
+    const utilityType = typeof req.query.utilityType === 'string' ? req.query.utilityType.trim().toLowerCase() : '';
+    if (utilityType) {
+      if (!UTILITY_TYPES.includes(utilityType as (typeof UTILITY_TYPES)[number])) {
+        res.status(400).json({
+          error: `utilityType must be one of: ${UTILITY_TYPES.join(', ')}.`,
+        });
+        return;
+      }
+      filter.utilityType = utilityType;
+    }
+
+    const status = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : '';
+    if (status) {
+      if (!UTILITY_ACCOUNT_STATUSES.includes(status as (typeof UTILITY_ACCOUNT_STATUSES)[number])) {
+        res.status(400).json({
+          error: `status must be one of: ${UTILITY_ACCOUNT_STATUSES.join(', ')}.`,
+        });
+        return;
+      }
+      filter.status = status;
+    }
+
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    if (search) {
+      const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: regex }, { provider: regex }, { accountNumber: regex }];
+    }
+
+    const accounts = await UtilityAccount.find(filter).sort({ createdAt: -1 }).lean();
+    res.status(200).json({ data: accounts, count: accounts.length });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Failed to list utility accounts:', message);
+    res.status(500).json({ error: 'Failed to list utility accounts.' });
+  }
+});
 
 /**
  * POST /api/utility-accounts
