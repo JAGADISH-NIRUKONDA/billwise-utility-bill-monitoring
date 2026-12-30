@@ -19,6 +19,7 @@ const alertSchema = new Schema(
     readAt: { type: Date },
     expiresAt: { type: Date },
     supersededAt: { type: Date, select: false },
+    reminderKey: { type: String, select: false },
     billId: { type: Schema.Types.ObjectId, ref: 'Bill' },
     consumptionId: { type: Schema.Types.ObjectId, ref: 'Consumption' },
   },
@@ -32,6 +33,8 @@ alertSchema.index(
   { userId: 1, category: 1, priority: 1, billId: 1, consumptionId: 1, title: 1, message: 1 },
   { unique: true, partialFilterExpression: { supersededAt: null }, name: 'unique_active_alert' }
 );
+
+alertSchema.index({ reminderKey: 1 }, { unique: true, sparse: true });
 
 export type IAlert = InferSchemaType<typeof alertSchema>;
 export const Alert: Model<IAlert> =
