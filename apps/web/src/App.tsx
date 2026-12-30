@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { UtilityAccountList } from './components/UtilityAccountList';
 
 const NAV_ITEMS = [
   'Overview',
@@ -122,6 +123,8 @@ export default function App() {
                 </div>
               </div>
             </section>
+          ) : activeNav === 'Utility Accounts' ? (
+            <UtilityAccountList accounts={[]} />
           ) : (
             <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-6">
               <h2 className="text-lg font-semibold text-white">{activeNav}</h2>
