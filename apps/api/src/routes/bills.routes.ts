@@ -222,6 +222,40 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/bills/:id
+ * Fetches details for a single bill by ID.
+ */
+router.get('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid bill ID.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const bill = await Bill.findOne(filter)
+      .populate('utilityAccountId', 'name provider utilityType accountNumber meterNumber serviceAddress billingCycle')
+      .lean();
+
+    if (!bill) {
+      res.status(404).json({ error: 'Bill not found.' });
+      return;
+    }
+
+    res.status(200).json({ data: bill });
+  } catch (error: unknown) {
+    console.error('Failed to fetch bill details:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to fetch bill details.' });
+  }
+});
+
+/**
  * PATCH /api/bills/:id
  * Updates an existing bill by ID.
  */
