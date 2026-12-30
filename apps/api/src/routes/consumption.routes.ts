@@ -1,8 +1,8 @@
-import { Router, type Request } from 'express';
+﻿import { Router, type Request } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { Consumption, units } from '../models/consumption.js';
-import { weeklySeries, type AnalyticsGroup } from './consumption.weekly.js';
+import { coverage, round, weeklySeries, type AnalyticsGroup } from './consumption.weekly.js';
 import { monthlyRange, monthlySeries } from './consumption.monthly.js';
 import { yearlyRange, yearlySeries } from './consumption.yearly.js';
 
@@ -46,6 +46,114 @@ function waterLitres(quantity: number, unit: string) {
   return quantity * (unit === 'L' ? 1 : 1000);
 }
 
+async function analyticsGroups(
+  user: string, utility: string | undefined,
+  periods: { periodStart: { $gte: Date; $lt: Date } } | { $or: ReturnType<typeof monthWindows>['periods'] },
+  start: Date, maxSpan: number,
+) {
+  const day = 86400000;
+  const records = await Consumption.find({
+    user, ...(utility && { utility }), ...periods,
+  }).select('periodStart periodEnd utility unit quantity').lean();
+
+  const groups = new Map<string, AnalyticsGroup>();
+  for (const record of records) {
+    const utcDay = Math.floor(record.periodStart.getTime() / day);
+    const span = Math.floor(record.periodEnd.getTime() / day) - utcDay + 1;
+    if (span < 1 || span > maxSpan) continue;
+    const index = utcDay - start.getTime() / day;
+    const water = record.utility === 'water';
+    const quantity = Number(record.quantity.toString());
+    const value = water ? waterLitres(quantity, record.unit) : quantity;
+    if (!Number.isFinite(value) || value < 0) continue;
+    const unit = water ? 'L' : record.unit;
+    const key = record.utility + ':' + unit;
+    const group: AnalyticsGroup = groups.get(key) ?? {
+      utility: record.utility, unit, totals: new Map(), bills: new Map(),
+    };
+    if (span === 1) {
+      group.totals.set(index, (group.totals.get(index) ?? 0) + value);
+    } else {
+      const bills = group.bills.get(index) ?? [];
+      bills.push({ span, value });
+      group.bills.set(index, bills);
+    }
+    groups.set(key, group);
+  }
+
+  return groups;
+}
+
+function comparison(current: number | null, baseline: number | null) {
+  if (current === null || baseline === null) {
+    return { absoluteDifference: null, percentageChange: null, trend: null };
+  }
+  const difference = round(current - baseline);
+  return {
+    absoluteDifference: Math.abs(difference),
+    percentageChange: baseline === 0 ? null : Number((difference / baseline * 100).toFixed(2)),
+    trend: difference > 0 ? 'increased' : difference < 0 ? 'decreased' : 'unchanged',
+  };
+}
+
+router.get('/analytics/compare', async (req: AuthRequest, res, next) => {
+  try {
+    const user = authenticatedUser(req);
+    const { utility, startDate, endDate, baselineStartDate, baselineEndDate } = req.query;
+    if (utility !== undefined && (typeof utility !== 'string' || !Object.hasOwn(units, utility))) {
+      throw new AppError('Choose electricity, water or gas.', 400);
+    }
+    const day = 86400000;
+    const range = (from: unknown, to: unknown) => {
+      const start = parseDate(from);
+      const end = parseDate(to);
+      if (start > end) throw new AppError('Start date must not exceed end date.', 400);
+      if (end.getTime() - start.getTime() >= 3660 * day) {
+        throw new AppError('Request at most 3660 days per period.', 400);
+      }
+      return { periodStart: { $gte: start }, periodEnd: { $lt: new Date(end.getTime() + day) } };
+    };
+    const dates = [startDate, endDate, baselineStartDate, baselineEndDate];
+    if (dates.some(d => d !== undefined) && dates.includes(undefined)) {
+      throw new AppError('Provide both start and end dates for both periods.', 400);
+    }
+    const periods = startDate === undefined ? monthWindows().periods
+      : [range(startDate, endDate), range(baselineStartDate, baselineEndDate)];
+    const origin = periods[0].periodStart.$gte;
+    const groups = await analyticsGroups(user, utility, { $or: periods }, origin, 3660);
+    const windows = periods.map(({ periodStart, periodEnd }, i) => {
+      const start = periodStart.$gte.getTime();
+      const until = periodEnd.$lt.getTime();
+      return {
+        period: i === 0 ? 'current' : 'baseline',
+        startDate: periodStart.$gte.toISOString().slice(0, 10),
+        endDate: new Date(until - day).toISOString().slice(0, 10),
+        offset: (start - origin.getTime()) / day,
+        days: (until - start) / day,
+      };
+    });
+    const series = [];
+    for (const group of groups.values()) {
+      for (const bills of group.bills.values()) bills.sort((a, b) => b.span - a.span);
+      const points = windows.map(({ period, offset, days }) => {
+        const { total, covered } = coverage(group, offset, Array.from({ length: days }, (_, i) => i));
+        return { period, total, coveredDays: covered.length,
+          averageDaily: total === null ? null : round(total / covered.length) };
+      });
+      const [current, baseline] = points;
+      if (current.total === null && baseline.total === null) continue;
+      series.push({
+        utility: group.utility, unit: group.unit, points,
+        ...comparison(current.total, baseline.total),
+        dailyComparison: comparison(current.averageDaily, baseline.averageDaily),
+      });
+    }
+    res.json({ data: { periods: windows.map(({ offset, ...period }) => period), series } });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: AuthRequest, res, next) => {
   try {
     const user = authenticatedUser(req);
@@ -80,36 +188,9 @@ router.get('/analytics/:interval(daily|weekly|monthly|yearly)', async (req: Auth
     // Bound the number of explicit missing points allocated per chart.
     if (days > 3660) throw new AppError('Request at most 3660 days per chart.', 400);
 
-    const records = await Consumption.find({
-      user, ...(utility && { utility }),
+    const groups = await analyticsGroups(user, utility, {
       periodStart: { $gte: baseline, $lt: new Date(end.getTime() + day) },
-    }).select('periodStart periodEnd utility unit quantity').lean();
-
-    const groups = new Map<string, AnalyticsGroup>();
-    for (const record of records) {
-      const utcDay = Math.floor(record.periodStart.getTime() / day);
-      const span = Math.floor(record.periodEnd.getTime() / day) - utcDay + 1;
-      if (span < 1 || span > (yearly ? 366 : monthly ? 31 : weekly ? 7 : 1)) continue;
-      const index = utcDay - start.getTime() / day;
-      const water = record.utility === 'water';
-      const quantity = Number(record.quantity.toString());
-      const value = water ? waterLitres(quantity, record.unit) : quantity;
-      if (!Number.isFinite(value) || value < 0) continue;
-      const unit = water ? 'L' : record.unit;
-      const key = record.utility + ':' + unit;
-      const group: AnalyticsGroup = groups.get(key) ?? {
-        utility: record.utility, unit, totals: new Map(), bills: new Map(),
-      };
-      if (span === 1) {
-        group.totals.set(index, (group.totals.get(index) ?? 0) + value);
-      } else {
-        const bills = group.bills.get(index) ?? [];
-        bills.push({ span, value });
-        group.bills.set(index, bills);
-      }
-      groups.set(key, group);
-    }
-
+    }, start, yearly ? 366 : monthly ? 31 : weekly ? 7 : 1);
     const dates = Array.from({ length: days }, (_, i) =>
       new Date(start.getTime() + i * day).toISOString().slice(0, 10));
     const series = [];
