@@ -85,7 +85,76 @@ test('/api/consumption', async t => {
   await t.test('yearly analytics requires authentication', async () => {
     assert.equal((await yearly('userId=' + input.userId)).status, 401);
   });
+  const compare = (query = '') =>
+    fetch(`http://127.0.0.1:${address.port}/api/consumption/analytics/compare?${query}`);
+  await t.test('comparison requires authentication', async () => {
+    assert.equal((await compare('userId=' + input.userId)).status, 401);
+  });
   signedIn = true;
+  const ranges = 'startDate=2025-03-01&endDate=2025-03-04&baselineStartDate=2025-01-01&baselineEndDate=2025-01-02';
+  await t.test('comparison rejects invalid, partial, repeated and reversed filters', async () => {
+    for (const query of ['utility=internet', 'startDate=2025-01-01', ranges + '&endDate=2025-03-05',
+      ranges.replace('03-01', '02-29'), ranges.replace('03-01', '03-05'), ranges.replace('01-02', '12-32'),
+      ranges.replace('01-01', '01-03')]) {
+      assert.equal((await compare(query)).status, 400, query);
+    }
+  });
+  await t.test('comparison defaults to equivalent UTC periods and scopes both to the owner', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2024-03-15T12:00:00Z') });
+    const rows = [readingForComparison('2024-02-01', 4), readingForComparison('2024-03-01', 3),
+      { ...readingForComparison('2024-03-02', 100), user: new Types.ObjectId(input.userId) }];
+    const find = t.mock.method(Consumption.collection, 'find', (filter: { user?: Types.ObjectId }) => ({
+      toArray: async () => rows.filter(row => !filter.user || row.user.equals(filter.user)),
+    }));
+    const response = await compare('utility=gas&userId=' + input.userId);
+    assert.equal(response.status, 200);
+    assert.deepEqual(find.mock.calls[0].arguments[0], {
+      user: new Types.ObjectId(id), utility: 'gas',
+      $or: [
+        { periodStart: { $gte: new Date('2024-03-01') }, periodEnd: { $lt: new Date('2024-03-16') } },
+        { periodStart: { $gte: new Date('2024-02-01') }, periodEnd: { $lt: new Date('2024-02-16') } },
+      ],
+    });
+    const { series } = (await response.json()).data;
+    assert.equal(series[0].absoluteDifference, 1);
+    assert.equal(series[0].percentageChange, -25);
+    assert.equal(series[0].trend, 'decreased');
+  });
+  function readingForComparison(date: string, quantity: number, unit = 'kg', end = date) {
+    return { user: new Types.ObjectId(id), utility: unit === 'L' || unit === 'kL' ? 'water' : 'gas',
+      unit, periodStart: new Date(date), periodEnd: new Date(end), quantity: Types.Decimal128.fromString(String(quantity)) };
+  }
+  await t.test('comparison separates totals from daily changes and keeps units and missing values distinct', async t => {
+    const rows = [
+      readingForComparison('2025-01-01', 1, 'kL', '2025-01-02'),
+      readingForComparison('2025-03-01', 1500, 'L', '2025-03-04'),
+      readingForComparison('2025-03-02', 500, 'L'),
+      readingForComparison('2025-01-01', 0), readingForComparison('2025-03-01', 2),
+      readingForComparison('2025-01-01', 5, 'm³'),
+    ];
+    t.mock.method(Consumption.collection, 'find', () => ({ toArray: async () => rows }));
+    const { periods, series } = (await (await compare(ranges)).json()).data;
+    assert.equal(periods[0].days, 4);
+    assert.equal(periods[1].days, 2);
+    assert.equal(series.length, 3);
+    const byUnit = (unit: string) => series.find((item: { unit: string }) => item.unit === unit);
+    assert.deepEqual(byUnit('L'), {
+      utility: 'water', unit: 'L', points: [
+        { period: 'current', total: 1500, coveredDays: 4, averageDaily: 375 },
+        { period: 'baseline', total: 1000, coveredDays: 2, averageDaily: 500 },
+      ],
+      absoluteDifference: 500, percentageChange: 50, trend: 'increased',
+      dailyComparison: { absoluteDifference: 125, percentageChange: -25, trend: 'decreased' },
+    });
+    assert.equal(byUnit('kg').percentageChange, null);
+    assert.equal(byUnit('kg').trend, 'increased');
+    assert.equal(byUnit('m³').points[0].total, null);
+    assert.equal(byUnit('m³').trend, null);
+    rows.splice(0, rows.length, readingForComparison('2025-03-01', 5), readingForComparison('2025-01-01', 5));
+    assert.equal((await (await compare(ranges)).json()).data.series[0].trend, 'unchanged');
+    rows.length = 0;
+    assert.deepEqual((await (await compare(ranges)).json()).data.series, []);
+  });
   await t.test('yearly analytics validates year ranges and utility', async () => {
     for (const query of ['startYear=20', 'endYear=2023.5', 'startYear=2024&endYear=2023',
       'endYear=2020&endYear=2021', 'utility=internet']) {
