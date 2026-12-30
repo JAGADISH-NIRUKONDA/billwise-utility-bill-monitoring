@@ -6,6 +6,7 @@ import {
   type BudgetPeriod,
   type IUtilityAllocation,
 } from '../models/budget.model.js';
+import { calculateBudgetUtilization } from '../services/budget-utilization.service.js';
 
 interface CreateBudgetBody {
   user?: unknown;
@@ -679,6 +680,64 @@ export async function deleteBudget(req: Request, res: Response): Promise<void> {
     }
 
     console.error('Error deleting budget:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
+
+export async function getBudgetUtilization(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid budget ID.',
+      });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+
+    const rawUserId = req.query.user ?? req.query.userId;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'A valid user ObjectId is required.',
+        });
+        return;
+      }
+      filter.user = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const budget = await Budget.findOne(filter).lean();
+    if (!budget) {
+      res.status(404).json({
+        success: false,
+        message: 'Budget not found.',
+      });
+      return;
+    }
+
+    const utilization = calculateBudgetUtilization(budget);
+
+    res.status(200).json({
+      success: true,
+      message: 'Budget utilization retrieved successfully',
+      data: utilization,
+    });
+  } catch (error) {
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error calculating budget utilization:', error);
     res.status(500).json({
       success: false,
       message: 'Internal server error',
