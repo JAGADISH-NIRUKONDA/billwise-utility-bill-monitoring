@@ -3,15 +3,15 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  ConsumptionChart, ElectricityHistory, GasHistory, KpiCard, NotificationPreferencesPanel, Records,
-  SmartAlerts, UtilityComparison, WaterHistory,
+  ConsumptionChart, CsvImportBanner, ElectricityHistory, GasHistory, KpiCard,
+  NotificationPreferencesPanel, Records, SmartAlerts, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
-  defaultNotificationPreferences, loadAlerts, loadAnalytics, loadComparison,
+  defaultNotificationPreferences, importConsumptionCsv, loadAlerts, loadAnalytics, loadComparison,
   loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
-  loadWaterHistory, notificationPreferencesKey, saveNotificationPreferences,
-  type AlertsData, type AnalyticsChart, type ComparisonData, type ElectricityHistoryData,
-  type NotificationPreferences, type RecordsPage, type UtilityHistoryData,
+  loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv, saveNotificationPreferences,
+  type AlertsData, type AnalyticsChart, type ComparisonData, type CsvImportResult,
+  type ElectricityHistoryData, type NotificationPreferences, type RecordsPage, type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -571,4 +571,50 @@ test('gas usage history preserves units, sorts latest first, totals per unit and
     ),
     /No gas consumption records for this period/,
   );
+});
+
+test('csv consumption import validates rows, prevents duplicates, saves valid records and renders counts', async t => {
+  const csv = [
+    'Date,Utility Type,Consumption Value,Notes',
+    '2026-03-01,electricity,12.5,"Meter, main"',
+    '2026-03-01,electricity,12.5,Duplicate in file',
+    '2026-03-02,water,350,Already in DB',
+    '2026-02-30,gas,4,Bad date',
+    '2026-03-03,internet,5,Unsupported utility',
+    '2026-03-04,gas,-2,Negative value',
+    '2026-03-05,water,,Missing value',
+    '2026-03-06,gas,0,Zero reading',
+  ].join('\n');
+
+  const parsed = parseConsumptionCsv(csv);
+  assert.equal(parsed.rows.length, 3);
+  assert.equal(parsed.skipped, 1);
+  assert.equal(parsed.failed, 4);
+
+  const calls: Array<{ url: string; body: string }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    const body = String(init?.body ?? '');
+    calls.push({ url, body });
+    const payload = JSON.parse(body) as { utility: string; date: string };
+    if (payload.utility === 'water' && payload.date === '2026-03-02') {
+      return new Response(JSON.stringify({ message: 'Duplicate' }), { status: 409 });
+    }
+    return new Response(JSON.stringify({ data: { _id: '1' } }), { status: 201 });
+  });
+
+  const result: CsvImportResult = await importConsumptionCsv(base, 'usage.csv', csv, signal);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url, base + 'api/consumption');
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    utility: 'electricity', quantity: 12.5, date: '2026-03-01', notes: 'Meter, main',
+  });
+  assert.equal(result.imported, 2);
+  assert.equal(result.skipped, 2);
+  assert.equal(result.failed, 4);
+
+  const html = renderToStaticMarkup(<CsvImportBanner result={result} onDismiss={() => {}} />);
+  assert.match(html, /Import summary: usage\.csv/);
+  assert.match(html, /2 imported/);
+  assert.match(html, /2 skipped/);
+  assert.match(html, /4 failed/);
 });
