@@ -62,6 +62,7 @@ export type UtilityHistoryData = {
   records: UtilityHistoryRecord[];
   total: number;
   totalKWh: number;
+  totalsByUnit?: Array<{ unit: string; total: number }>;
   totalRecords: number;
   startDate: string;
   endDate: string;
@@ -328,7 +329,7 @@ function normalizedHistoryValue(utility: Utility, row: Reading): { value: number
     const litres = row.unit === 'L' ? quantity : quantity * 1000;
     return { value: Number(litres.toPrecision(15)), unit: 'L' };
   }
-  return { value: quantity, unit: row.unit || 'kWh' };
+  return { value: quantity, unit: row.unit || (utility === 'electricity' ? 'kWh' : '') };
 }
 
 export async function loadUtilityHistory(
@@ -355,14 +356,21 @@ export async function loadUtilityHistory(
       const { value, unit } = normalizedHistoryValue(utility, row);
       return { ...row, displayQuantity: value, displayUnit: unit };
     });
+
+  const byUnit = new Map<string, number>();
+  for (const row of sorted) {
+    byUnit.set(row.displayUnit, Number(((byUnit.get(row.displayUnit) ?? 0) + row.displayQuantity).toPrecision(15)));
+  }
+  const totalsByUnit = Array.from(byUnit.entries(), ([u, t]) => ({ unit: u, total: t }));
   const total = Number(sorted.reduce((sum, row) => sum + row.displayQuantity, 0).toPrecision(15));
-  const unit = utility === 'water' ? 'L' : 'kWh';
+  const unit = utility === 'water' ? 'L' : utility === 'electricity' ? 'kWh' : (totalsByUnit[0]?.unit ?? '');
   return {
     utility,
     unit,
     records: sorted,
     total,
     totalKWh: total,
+    totalsByUnit,
     totalRecords: first.pagination.totalRecords,
     startDate,
     endDate,
@@ -379,4 +387,10 @@ export function loadWaterHistory(
   base: string, startDate: string, endDate: string, signal: AbortSignal,
 ): Promise<UtilityHistoryData> {
   return loadUtilityHistory(base, 'water', startDate, endDate, signal);
+}
+
+export function loadGasHistory(
+  base: string, startDate: string, endDate: string, signal: AbortSignal,
+): Promise<UtilityHistoryData> {
+  return loadUtilityHistory(base, 'gas', startDate, endDate, signal);
 }

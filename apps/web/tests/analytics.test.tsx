@@ -3,12 +3,12 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  ConsumptionChart, ElectricityHistory, KpiCard, NotificationPreferencesPanel, Records,
+  ConsumptionChart, ElectricityHistory, GasHistory, KpiCard, NotificationPreferencesPanel, Records,
   SmartAlerts, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
 import {
   defaultNotificationPreferences, loadAlerts, loadAnalytics, loadComparison,
-  loadElectricityHistory, loadNotificationPreferences, loadRecords, loadSummary,
+  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadRecords, loadSummary,
   loadWaterHistory, notificationPreferencesKey, saveNotificationPreferences,
   type AlertsData, type AnalyticsChart, type ComparisonData, type ElectricityHistoryData,
   type NotificationPreferences, type RecordsPage, type UtilityHistoryData,
@@ -504,5 +504,71 @@ test('water usage history converts kL and L to litres, sorts latest first, total
       />,
     ),
     /No water consumption records for this period/,
+  );
+});
+
+test('gas usage history preserves units, sorts latest first, totals per unit and handles empty state', async t => {
+  const payload: RecordsPage = {
+    data: [
+      {
+        _id: 'g1', utility: 'gas', periodStart: '2026-03-04', periodEnd: '2026-03-04',
+        quantity: { $numberDecimal: '14.5' }, unit: 'm³', notes: 'Heating meter',
+      },
+      {
+        _id: 'g2', utility: 'gas', periodStart: '2026-03-14', periodEnd: '2026-03-14',
+        quantity: 6, unit: 'kg', notes: 'Cylinder refill',
+      },
+      {
+        _id: 'g3', utility: 'gas', periodStart: '2026-03-09', periodEnd: '2026-03-09',
+        quantity: 5.5, unit: 'm³', notes: 'Kitchen meter',
+      },
+    ],
+    pagination: { totalRecords: 3, totalPages: 1 },
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json(payload));
+  const data = await loadGasHistory(base, '2026-03-01', '2026-03-15', signal);
+
+  assert.equal(
+    requests.mock.calls[0].arguments[0],
+    base + 'api/consumption?sort=newest&limit=100&page=1&utility=gas&startDate=2026-03-01&endDate=2026-03-15',
+  );
+  assert.equal(data.records[0]._id, 'g2');
+  assert.equal(data.records[0].displayUnit, 'kg');
+  assert.deepEqual(data.totalsByUnit, [
+    { unit: 'kg', total: 6 },
+    { unit: 'm³', total: 20 },
+  ]);
+
+  const html = renderToStaticMarkup(
+    <GasHistory
+      result={{ data }}
+      startDate="2026-03-01"
+      endDate="2026-03-15"
+      onStartDate={() => {}}
+      onEndDate={() => {}}
+      onClear={() => {}}
+    />,
+  );
+  assert.match(html, /Gas usage history/);
+  assert.match(html, /6 kg · 20 m³/);
+  assert.match(html, /14\.5 m³/);
+  assert.ok(html.indexOf('Mar 14, 2026') < html.indexOf('Mar 9, 2026'));
+
+  const emptyGas: UtilityHistoryData = {
+    utility: 'gas', unit: '', records: [], total: 0, totalKWh: 0, totalsByUnit: [], totalRecords: 0,
+    startDate: '2026-03-01', endDate: '2026-03-05',
+  };
+  assert.match(
+    renderToStaticMarkup(
+      <GasHistory
+        result={{ data: emptyGas }}
+        startDate="2026-03-01"
+        endDate="2026-03-05"
+        onStartDate={() => {}}
+        onEndDate={() => {}}
+        onClear={() => {}}
+      />,
+    ),
+    /No gas consumption records for this period/,
   );
 });
