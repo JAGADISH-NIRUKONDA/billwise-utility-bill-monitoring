@@ -172,6 +172,38 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/utility-accounts/:id
+ * Fetches details for a single utility account by ID.
+ */
+router.get('/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      res.status(400).json({ error: 'Invalid utility account ID.' });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+    const userId = getUserId(req);
+    if (userId && isValidObjectId(userId)) {
+      filter.userId = userId;
+    }
+
+    const account = await UtilityAccount.findOne(filter).lean();
+    if (!account) {
+      res.status(404).json({ error: 'Utility account not found.' });
+      return;
+    }
+
+    res.status(200).json({ data: account });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('Failed to fetch utility account details:', message);
+    res.status(500).json({ error: 'Failed to fetch utility account details.' });
+  }
+});
+
+/**
  * PATCH /api/utility-accounts/:id
  * Updates an existing utility account by ID.
  */
