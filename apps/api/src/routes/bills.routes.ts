@@ -222,6 +222,64 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 });
 
 /**
+ * GET /api/bills/due-dates
+ * Returns overdue, due-today, and upcoming bills within `days` (default 30).
+ */
+router.get('/due-dates', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    if (!userId || !isValidObjectId(userId)) {
+      res.status(400).json({ error: 'A valid userId query parameter is required.' });
+      return;
+    }
+
+    const days = Math.min(365, Math.max(1, Number.parseInt(String(req.query.days ?? '30'), 10) || 30));
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const windowEnd = new Date(endOfToday.getTime() + days * 24 * 60 * 60 * 1000);
+
+    const openBills = await Bill.find({
+      userId,
+      status: { $in: ['unpaid', 'pending', 'overdue'] },
+      dueDate: { $lte: windowEnd },
+    })
+      .populate('utilityAccountId', 'name provider utilityType accountNumber')
+      .sort({ dueDate: 1 })
+      .lean();
+
+    const overdue = openBills.filter((b) => new Date(b.dueDate) < startOfToday);
+    const dueToday = openBills.filter((b) => {
+      const d = new Date(b.dueDate);
+      return d >= startOfToday && d <= endOfToday;
+    });
+    const upcoming = openBills.filter((b) => new Date(b.dueDate) > endOfToday);
+
+    const sum = (items: typeof openBills) => items.reduce((acc, b) => acc + b.amount, 0);
+
+    res.status(200).json({
+      data: {
+        overdue,
+        dueToday,
+        upcoming,
+      },
+      summary: {
+        overdueCount: overdue.length,
+        overdueTotal: sum(overdue),
+        dueTodayCount: dueToday.length,
+        dueTodayTotal: sum(dueToday),
+        upcomingCount: upcoming.length,
+        upcomingTotal: sum(upcoming),
+        windowDays: days,
+      },
+    });
+  } catch (error: unknown) {
+    console.error('Failed to track bill due dates:', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Failed to track bill due dates.' });
+  }
+});
+
+/**
  * GET /api/bills/:id
  * Fetches details for a single bill by ID.
  */
