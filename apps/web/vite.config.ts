@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => ({
       '/api/consumption': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/alerts': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/notifications': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
+      '/api/reminders': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
     },
   },
 }));

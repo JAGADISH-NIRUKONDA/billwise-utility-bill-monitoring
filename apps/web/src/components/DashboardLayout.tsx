@@ -3,14 +3,17 @@ import OverviewSection, { type HealthStatus } from './OverviewSection';
 import AnalyticsDashboard from './AnalyticsDashboard';
 import { NotificationBell } from './NotificationBell';
 import { NotificationCenter } from './NotificationCenter';
+import { ReminderManagement } from './ReminderManagement';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './notifications.css';
+import './reminders.css';
 
 const NAV_ITEMS = [
   'Overview',
   'Analytics',
   'Notifications',
+  'Reminders',
   'User Management',
   'Role & Permissions',
   'Audit Logs',
@@ -183,6 +186,8 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} userKey={adminEmail} />
           ) : activeNav === 'Notifications' ? (
             <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Reminders' ? (
+            <ReminderManagement apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'System Monitoring' ? (
             <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
               <h2 className="text-lg font-semibold text-white">System Monitoring</h2>
