@@ -392,3 +392,235 @@ export async function listBudgets(req: Request, res: Response): Promise<void> {
     });
   }
 }
+
+export async function updateBudget(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid budget ID.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as CreateBudgetBody;
+    const filter: Record<string, unknown> = { _id: id };
+
+    const rawUserId = body.user ?? body.userId ?? req.query.user ?? req.query.userId;
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'A valid user ObjectId is required.',
+        });
+        return;
+      }
+      filter.user = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const existingBudget = await Budget.findOne(filter);
+    if (!existingBudget) {
+      res.status(404).json({
+        success: false,
+        message: 'Budget not found.',
+      });
+      return;
+    }
+
+    const errors: string[] = [];
+
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string' || !body.name.trim()) {
+        errors.push('Budget name must be a non-empty string.');
+      } else if (body.name.trim().length > 120) {
+        errors.push('Budget name cannot exceed 120 characters.');
+      } else {
+        existingBudget.name = body.name.trim();
+      }
+    }
+
+    if (body.description !== undefined) {
+      if (typeof body.description !== 'string') {
+        errors.push('Budget description must be a string.');
+      } else if (body.description.trim().length > 500) {
+        errors.push('Budget description cannot exceed 500 characters.');
+      } else {
+        existingBudget.description = body.description.trim();
+      }
+    }
+
+    if (body.amount !== undefined) {
+      if (typeof body.amount !== 'number' || !Number.isFinite(body.amount) || body.amount <= 0) {
+        errors.push('Budget amount must be a positive finite number.');
+      } else {
+        existingBudget.amount = body.amount;
+      }
+    }
+
+    if (body.currency !== undefined) {
+      if (typeof body.currency !== 'string') {
+        errors.push('Currency must be a 3-letter ISO 4217 code.');
+      } else {
+        const currency = body.currency.trim().toUpperCase();
+        if (!/^[A-Z]{3}$/.test(currency)) {
+          errors.push('Currency must be a valid 3-letter ISO 4217 code.');
+        } else {
+          existingBudget.currency = currency;
+        }
+      }
+    }
+
+    if (body.period !== undefined) {
+      const period = typeof body.period === 'string' ? body.period.trim().toLowerCase() : '';
+      if (!BUDGET_PERIODS.includes(period as BudgetPeriod)) {
+        errors.push(`Budget period must be one of: ${BUDGET_PERIODS.join(', ')}.`);
+      } else {
+        existingBudget.period = period as BudgetPeriod;
+      }
+    }
+
+    if (body.startDate !== undefined) {
+      const startDate = parseDate(body.startDate);
+      if (!startDate) {
+        errors.push('startDate must be a valid date.');
+      } else {
+        existingBudget.startDate = startDate;
+      }
+    }
+
+    if (body.endDate !== undefined) {
+      const endDate = parseDate(body.endDate);
+      if (!endDate) {
+        errors.push('endDate must be a valid date.');
+      } else {
+        existingBudget.endDate = endDate;
+      }
+    }
+
+    if (existingBudget.endDate.getTime() <= existingBudget.startDate.getTime()) {
+      errors.push('endDate must be after startDate.');
+    }
+
+    if (body.allocations !== undefined) {
+      if (!Array.isArray(body.allocations)) {
+        errors.push('allocations must be an array.');
+      } else {
+        const seenUtilities = new Set<string>();
+        const allocations: IUtilityAllocation[] = [];
+        let totalAllocated = 0;
+
+        for (let i = 0; i < body.allocations.length; i += 1) {
+          const item = body.allocations[i] as Record<string, unknown> | null;
+          if (!item || typeof item !== 'object') {
+            errors.push(`allocations[${i}] must be an object.`);
+            continue;
+          }
+
+          const utilityType =
+            typeof item.utilityType === 'string' ? item.utilityType.trim().toLowerCase() : '';
+          if (!utilityType) {
+            errors.push(`allocations[${i}].utilityType is required.`);
+            continue;
+          }
+          if (utilityType.length > 50) {
+            errors.push(`allocations[${i}].utilityType cannot exceed 50 characters.`);
+            continue;
+          }
+          if (seenUtilities.has(utilityType)) {
+            errors.push(`Duplicate utilityType "${utilityType}" in allocations.`);
+            continue;
+          }
+          seenUtilities.add(utilityType);
+
+          const allocatedAmount =
+            typeof item.allocatedAmount === 'number' ? item.allocatedAmount : Number.NaN;
+          if (!Number.isFinite(allocatedAmount) || allocatedAmount < 0) {
+            errors.push(`allocations[${i}].allocatedAmount must be a non-negative finite number.`);
+            continue;
+          }
+
+          const allocation: IUtilityAllocation = {
+            utilityType,
+            allocatedAmount,
+          };
+
+          if (item.percentage !== undefined) {
+            const percentage = typeof item.percentage === 'number' ? item.percentage : Number.NaN;
+            if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
+              errors.push(`allocations[${i}].percentage must be a number between 0 and 100.`);
+              continue;
+            }
+            allocation.percentage = percentage;
+          }
+
+          totalAllocated += allocatedAmount;
+          allocations.push(allocation);
+        }
+
+        if (totalAllocated > existingBudget.amount) {
+          errors.push('Total utility allocations cannot exceed the budget amount.');
+        } else {
+          existingBudget.allocations = allocations;
+        }
+      }
+    } else if (body.amount !== undefined) {
+      const totalAllocated = existingBudget.allocations.reduce(
+        (sum, item) => sum + item.allocatedAmount,
+        0,
+      );
+      if (totalAllocated > existingBudget.amount) {
+        errors.push('Total utility allocations cannot exceed the budget amount.');
+      }
+    }
+
+    if (body.isActive !== undefined) {
+      if (typeof body.isActive !== 'boolean') {
+        errors.push('isActive must be a boolean.');
+      } else {
+        existingBudget.isActive = body.isActive;
+      }
+    }
+
+    if (errors.length > 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors,
+      });
+      return;
+    }
+
+    const updatedBudget = await existingBudget.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Budget updated successfully',
+      data: updatedBudget,
+    });
+  } catch (error) {
+    if (error instanceof mongoose.Error.ValidationError) {
+      const validationErrors = Object.values(error.errors).map((err) => err.message);
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: validationErrors,
+      });
+      return;
+    }
+
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error updating budget:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
