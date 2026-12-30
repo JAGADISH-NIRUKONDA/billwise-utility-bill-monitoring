@@ -7,16 +7,20 @@ import AnalyticsDashboard, {
   GasHistory, getEfficiencyState, getGoalProgress, KpiCard, NotificationPreferencesPanel, PeakUsage,
   Records, SmartAlerts, UsageEfficiency, UtilityComparison, WaterHistory,
 } from '../src/components/AnalyticsDashboard';
+import { AlertEscalationHistory } from '../src/components/AlertEscalationHistory';
+import { AlertPriorityBadge } from '../src/components/AlertPriorityBadge';
+import { AlertPriorityModal } from '../src/components/AlertPriorityModal';
 import {
   buildConsumptionCsv, consumptionExportFilename, consumptionGoalsKey,
-  defaultNotificationPreferences, escapeCsvCell, exportConsumptionCsv, importConsumptionCsv,
-  loadAlerts, loadAnalytics, loadAnomalyHistory, loadComparison, loadConsumptionGoals,
-  loadElectricityHistory, loadGasHistory, loadNotificationPreferences, loadPeakUsage, loadRecords,
-  loadSummary, loadWaterHistory, notificationPreferencesKey, parseConsumptionCsv,
-  saveConsumptionGoals, saveNotificationPreferences,
+  defaultNotificationPreferences, escalateAlerts, escapeCsvCell, exportConsumptionCsv,
+  importConsumptionCsv, loadAlerts, loadAnalytics, loadAnomalyHistory, loadComparison,
+  loadConsumptionGoals, loadElectricityHistory, loadGasHistory, loadNotificationPreferences,
+  loadPeakUsage, loadRecords, loadSummary, loadWaterHistory, notificationPreferencesKey,
+  parseConsumptionCsv, saveConsumptionGoals, saveNotificationPreferences, updateAlertPriority,
   type AlertsData, type AnalyticsChart, type AnomalyHistoryData, type ComparisonData,
   type ConsumptionGoalsMap, type CsvImportResult, type ElectricityHistoryData,
-  type NotificationPreferences, type PeakUsageData, type RecordsPage, type UtilityHistoryData,
+  type NotificationPreferences, type PeakUsageData, type RecordsPage, type SmartAlert,
+  type UtilityHistoryData,
 } from '../src/components/analyticsApi';
 
 const base = 'https://billwise.test/';
@@ -291,10 +295,14 @@ test('smart alerts loads stored alerts and anomalies, renders severity indicator
     },
   };
   const requests = t.mock.method(globalThis, 'fetch', async (url: string) =>
-    url.includes('/api/alerts') ? Response.json(storedAlerts) : Response.json(anomalyPayload));
+    url.includes('/api/alerts/history')
+      ? Response.json({ data: [] })
+      : url.includes('/api/alerts')
+        ? Response.json(storedAlerts)
+        : Response.json(anomalyPayload));
 
   const data = await loadAlerts(base, signal);
-  assert.equal(requests.mock.callCount(), 2);
+  assert.equal(requests.mock.callCount(), 3);
   assert.equal(data.unreadCount, 2);
   assert.equal(data.alerts.length, 3);
 
@@ -955,4 +963,99 @@ test('anomaly history filters by utility, sorts latest first and handles empty/l
     renderToStaticMarkup(<AnomalyHistory result={{ error: 'offline' }} filter="all" onFilter={() => {}} />),
     /Anomaly history unavailable/,
   );
+});
+
+test('advanced alert priority UI renders badges, summary cards, critical callout, modal, history and API actions', async t => {
+  for (const level of ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const) {
+    const badgeHtml = renderToStaticMarkup(<AlertPriorityBadge priority={level} />);
+    assert.match(badgeHtml, new RegExp(`sev-${level.toLowerCase()}`));
+    assert.match(badgeHtml, new RegExp(`data-priority="${level}"`));
+  }
+
+  const sampleAlert: SmartAlert = {
+    id: 'alert-1',
+    title: 'Critical overdue water bill',
+    description: 'Bill is 18 days overdue.',
+    category: 'OVERDUE_BILL',
+    severity: 'CRITICAL',
+    timestamp: '2026-03-15T10:00:00.000Z',
+    isRead: false,
+    canUpdatePriority: true,
+  };
+
+  const smartData: AlertsData = {
+    alerts: [
+      sampleAlert,
+      {
+        id: 'alert-2',
+        title: 'Low reminder',
+        description: 'Due in 7 days.',
+        category: 'UPCOMING_BILL',
+        severity: 'LOW',
+        timestamp: '2026-03-14T10:00:00.000Z',
+        isRead: true,
+        canUpdatePriority: true,
+      },
+    ],
+    unreadCount: 1,
+    summary: { total: 2, unread: 1, byPriority: { LOW: 1, MEDIUM: 0, HIGH: 0, CRITICAL: 1 } },
+    history: [{
+      alertId: 'alert-1',
+      title: 'Critical overdue water bill',
+      fromPriority: 'HIGH',
+      toPriority: 'CRITICAL',
+      reason: 'Escalated after 7 days unread.',
+      source: 'ESCALATION',
+      changedAt: '2026-03-15T10:00:00.000Z',
+    }],
+  };
+
+  const smartHtml = renderToStaticMarkup(
+    <SmartAlerts result={{ data: smartData }} defaultPriorityFilter="ALL" defaultSortMode="priority-desc" onRefresh={() => {}} />,
+  );
+  assert.match(smartHtml, /Alert priority summary/);
+  assert.match(smartHtml, /1 critical alert requires immediate attention/);
+  assert.match(smartHtml, /Filter alerts by priority/);
+  assert.match(smartHtml, /Sort alerts by priority/);
+  assert.match(smartHtml, /Check escalations/);
+  assert.match(smartHtml, /Update priority/);
+  assert.match(smartHtml, /Priority &amp; escalation history/);
+  assert.match(smartHtml, /Escalated after 7 days unread\./);
+
+  const filteredEmptyHtml = renderToStaticMarkup(
+    <SmartAlerts result={{ data: smartData }} defaultPriorityFilter="MEDIUM" />,
+  );
+  assert.match(filteredEmptyHtml, /No medium priority alerts/);
+
+  const modalHtml = renderToStaticMarkup(
+    <AlertPriorityModal alert={sampleAlert} onClose={() => {}} onSubmit={() => {}} />,
+  );
+  assert.match(modalHtml, /Update alert priority/);
+  assert.match(modalHtml, /Save priority/);
+
+  const emptyHistoryHtml = renderToStaticMarkup(<AlertEscalationHistory events={[]} />);
+  assert.match(emptyHistoryHtml, /No priority changes or escalations recorded yet\./);
+
+  const requests = t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/priority') && init?.method === 'PATCH') {
+      return Response.json({ success: true, changed: true, data: { priority: 'HIGH' } });
+    }
+    if (url.includes('/escalate') && init?.method === 'POST') {
+      return Response.json({ success: true, data: { checked: 2, escalated: 1, skipped: 1 } });
+    }
+    return Response.json({ data: [] });
+  });
+
+  await loadAlerts(base, signal, { priority: 'CRITICAL', sort: 'priority-desc' });
+  assert.match(
+    String(requests.mock.calls[0].arguments[0]),
+    /\/api\/alerts\?priority=CRITICAL&sortBy=priority&sortOrder=desc/,
+  );
+
+  const updated = await updateAlertPriority(base, 'alert-1', 'HIGH', 'Reviewed', signal);
+  assert.equal(updated.changed, true);
+  assert.equal(updated.priority, 'HIGH');
+
+  const escalated = await escalateAlerts(base, signal);
+  assert.equal(escalated.escalated, 1);
 });

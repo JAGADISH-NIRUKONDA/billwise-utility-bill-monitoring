@@ -2,19 +2,23 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { animate, motion, useReducedMotion } from 'framer-motion';
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronLeft, ChevronRight,
-  CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, Sun,
+  CircleAlert, Clock, Download, Droplets, Flame, Inbox, Minus, Moon, RefreshCw, ShieldAlert, Sun,
   TrendingUp, Upload, X, Zap,
 } from 'lucide-react';
+import { AlertEscalationHistory } from './AlertEscalationHistory';
+import { AlertPriorityBadge, PRIORITY_LABELS } from './AlertPriorityBadge';
+import { AlertPriorityModal } from './AlertPriorityModal';
 import {
-  exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics, loadAnomalyHistory,
-  loadComparison, loadConsumptionGoals, loadElectricityHistory, loadGasHistory,
+  escalateAlerts, exportConsumptionCsv, importConsumptionCsv, intervals, loadAlerts, loadAnalytics,
+  loadAnomalyHistory, loadComparison, loadConsumptionGoals, loadElectricityHistory, loadGasHistory,
   loadNotificationPreferences, loadPeakUsage, loadRecords, loadSummary, loadWaterHistory,
-  readingQuantity, saveConsumptionGoals, saveNotificationPreferences, utilities,
-  type AlertCategory, type AlertsData, type AlertSeverity, type AnalyticsChart,
-  type AnomalyHistoryData, type ChartInterval, type ComparisonData, type ComparisonItem,
-  type ComparisonTrend, type ConsumptionGoalsMap, type CsvImportResult, type Filter, type Metric,
-  type NotificationPreferences, type PeakUsageData, type PeakUsageItem, type RecordsPage,
-  type SmartAlert, type Utility, type UtilityHistoryData,
+  readingQuantity, saveConsumptionGoals, saveNotificationPreferences, sortSmartAlerts,
+  summarizeAlertPriorities, updateAlertPriority, utilities,
+  type AlertCategory, type AlertPriorityFilter, type AlertsData, type AlertSeverity,
+  type AlertSortMode, type AnalyticsChart, type AnomalyHistoryData, type ChartInterval,
+  type ComparisonData, type ComparisonItem, type ComparisonTrend, type ConsumptionGoalsMap,
+  type CsvImportResult, type Filter, type Metric, type NotificationPreferences, type PeakUsageData,
+  type PeakUsageItem, type RecordsPage, type SmartAlert, type Utility, type UtilityHistoryData,
 } from './analyticsApi';
 
 const icons = { electricity: Zap, water: Droplets, gas: Flame };
@@ -30,7 +34,6 @@ const alertCategoryLabels: Record<AlertCategory, string> = {
   USAGE_ANOMALY: 'Abnormal usage',
   GENERAL: 'General alert',
 };
-const severityLabels: Record<AlertSeverity, string> = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' };
 const format = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const date = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -739,27 +742,176 @@ export function NotificationPreferencesPanel({
   </div>;
 }
 
-export function SmartAlerts({ result, userKey }: { result: Resource<AlertsData>; userKey?: string }) {
-  const alerts = result.data?.alerts ?? [];
+const PRIORITY_CARD_ORDER: AlertSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
+
+export function SmartAlerts({
+  result,
+  userKey,
+  apiBase = '',
+  onRefresh,
+  defaultPriorityFilter = 'ALL',
+  defaultSortMode = 'newest',
+}: {
+  result: Resource<AlertsData>;
+  userKey?: string;
+  apiBase?: string;
+  onRefresh?: () => void;
+  defaultPriorityFilter?: AlertPriorityFilter;
+  defaultSortMode?: AlertSortMode;
+}) {
+  const [priorityFilter, setPriorityFilter] = useState<AlertPriorityFilter>(defaultPriorityFilter);
+  const [sortMode, setSortMode] = useState<AlertSortMode>(defaultSortMode);
+  const [editingAlert, setEditingAlert] = useState<SmartAlert | null>(null);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [escalating, setEscalating] = useState(false);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const allAlerts = result.data?.alerts ?? [];
+  const summary = result.data?.summary ?? summarizeAlertPriorities(allAlerts);
+  const filteredAlerts = priorityFilter === 'ALL'
+    ? allAlerts
+    : allAlerts.filter(alert => alert.severity === priorityFilter);
+  const visibleAlerts = sortSmartAlerts(filteredAlerts, sortMode);
+  const criticalAlerts = allAlerts.filter(alert => alert.severity === 'CRITICAL');
   const unreadCount = result.data?.unreadCount;
+  const historyEvents = result.data?.history ?? [];
+
+  const handleSavePriority = async (alertId: string, priority: AlertSeverity, reason: string) => {
+    setSavingPriority(true);
+    setActionError(null);
+    setActionStatus(null);
+    try {
+      const updated = await updateAlertPriority(apiBase, alertId, priority, reason);
+      setEditingAlert(null);
+      setActionStatus(updated.changed
+        ? `Alert priority updated to ${PRIORITY_LABELS[updated.priority]}.`
+        : `Alert priority remains ${PRIORITY_LABELS[updated.priority]}.`);
+      onRefresh?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not update alert priority.');
+    } finally {
+      setSavingPriority(false);
+    }
+  };
+
+  const handleEscalate = async () => {
+    setEscalating(true);
+    setActionError(null);
+    setActionStatus(null);
+    try {
+      const outcome = await escalateAlerts(apiBase);
+      setActionStatus(outcome.escalated > 0
+        ? `Escalated ${outcome.escalated} ${outcome.escalated === 1 ? 'alert' : 'alerts'}.`
+        : 'All alert priorities are up to date.');
+      if (outcome.escalated > 0) onRefresh?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not run escalation check.');
+    } finally {
+      setEscalating(false);
+    }
+  };
+
   return <section className="an-alerts-card" aria-label="Smart alerts">
     <div className="an-head">
       <div>
         <h3><Bell size={18} aria-hidden />Smart alerts</h3>
-        <p className="an-section-sub">Upcoming bills, overdue reminders and abnormal consumption</p>
+        <p className="an-section-sub">Upcoming bills, overdue reminders, priority controls and escalations</p>
       </div>
-      {unreadCount !== null && unreadCount !== undefined && (
-        <span className="an-unread-pill" aria-label={`${unreadCount} unread alerts`}>
-          {unreadCount} unread
-        </span>
-      )}
+      <div className="an-alert-controls">
+        {unreadCount !== null && unreadCount !== undefined && (
+          <span className="an-unread-pill" aria-label={`${unreadCount} unread alerts`}>
+            {unreadCount} unread
+          </span>
+        )}
+        <label className="an-select-field">
+          <span className="sr-only">Filter alerts by priority</span>
+          <select
+            className="an-select"
+            aria-label="Filter alerts by priority"
+            value={priorityFilter}
+            onChange={e => setPriorityFilter(e.target.value as AlertPriorityFilter)}
+          >
+            <option value="ALL">All priorities</option>
+            {PRIORITY_CARD_ORDER.map(level => (
+              <option key={level} value={level}>{PRIORITY_LABELS[level]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="an-select-field">
+          <span className="sr-only">Sort alerts</span>
+          <select
+            className="an-select"
+            aria-label="Sort alerts by priority"
+            value={sortMode}
+            onChange={e => setSortMode(e.target.value as AlertSortMode)}
+          >
+            <option value="newest">Newest first</option>
+            <option value="priority-desc">Priority: High to Low</option>
+            <option value="priority-asc">Priority: Low to High</option>
+          </select>
+        </label>
+        {onRefresh && (
+          <button type="button" onClick={handleEscalate} disabled={escalating || !result.data}>
+            {escalating ? 'Checking…' : 'Check escalations'}
+          </button>
+        )}
+      </div>
     </div>
+
+    {result.data && (
+      <div className="an-priority-summary" aria-label="Alert priority summary">
+        {PRIORITY_CARD_ORDER.map(level => (
+          <div key={level} className={`an-priority-card sev-${level.toLowerCase()}`}>
+            <AlertPriorityBadge priority={level} />
+            <strong>{summary.byPriority[level]}</strong>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {actionStatus && (
+      <div className="an-alert-feedback is-success" role="status">
+        <Check size={15} aria-hidden />{actionStatus}
+      </div>
+    )}
+    {actionError && !editingAlert && (
+      <div className="an-alert-feedback is-error" role="alert">
+        <CircleAlert size={15} aria-hidden />{actionError}
+      </div>
+    )}
+
+    {result.data && criticalAlerts.length > 0 && (
+      <div className="an-critical-banner" role="region" aria-label="Critical alerts">
+        <div className="an-critical-head">
+          <ShieldAlert size={16} aria-hidden />
+          <strong>
+            {criticalAlerts.length} critical {criticalAlerts.length === 1 ? 'alert requires' : 'alerts require'} immediate attention
+          </strong>
+        </div>
+        <ul className="an-critical-list">
+          {criticalAlerts.map(alert => (
+            <li key={'critical:' + alert.id}>
+              <span>{alert.title}</span>
+              <time dateTime={alert.timestamp}>{formatAlertTime(alert.timestamp)}</time>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
+
     {result.error ? <p className="an-empty"><CircleAlert aria-hidden />Alerts unavailable</p>
       : !result.data ? <div className="an-chart-loading"><Skeleton /></div>
-      : !alerts.length ? <p className="an-empty"><Inbox aria-hidden />No active alerts right now</p>
-      : (
+      : !visibleAlerts.length ? (
+        <p className="an-empty">
+          <Inbox aria-hidden />
+          {priorityFilter === 'ALL'
+            ? 'No active alerts right now'
+            : `No ${PRIORITY_LABELS[priorityFilter].toLowerCase()} priority alerts`}
+        </p>
+      ) : (
         <ul className="an-alert-list">
-          {alerts.map((alert: SmartAlert) => {
+          {visibleAlerts.map((alert: SmartAlert) => {
             const sevClass = alert.severity.toLowerCase();
             return <li key={alert.id} className={`an-alert-item sev-${sevClass}${alert.isRead === false ? ' is-unread' : ''}`}>
               <span className={`an-alert-sev sev-${sevClass}`} aria-hidden />
@@ -769,18 +921,37 @@ export function SmartAlerts({ result, userKey }: { result: Resource<AlertsData>;
                     <AlertCategoryIcon category={alert.category} />
                     {alertCategoryLabels[alert.category] ?? alert.category}
                   </span>
-                  <span className={`an-sev-badge sev-${sevClass}`}>{severityLabels[alert.severity]}</span>
+                  <AlertPriorityBadge priority={alert.severity} />
                   {alert.isRead === false && <span className="an-unread-dot">Unread</span>}
                   <time className="an-alert-time" dateTime={alert.timestamp}>{formatAlertTime(alert.timestamp)}</time>
                 </div>
                 <strong className="an-alert-title">{alert.title}</strong>
                 <p className="an-alert-desc">{alert.description}</p>
               </div>
+              {alert.canUpdatePriority && (
+                <button
+                  type="button"
+                  className="an-goal-btn"
+                  onClick={() => { setActionError(null); setEditingAlert(alert); }}
+                >
+                  Update priority
+                </button>
+              )}
             </li>;
           })}
         </ul>
       )}
+    {result.data && (
+      <AlertEscalationHistory events={historyEvents} loading={!result.data && !result.error} />
+    )}
     <NotificationPreferencesPanel userKey={userKey} />
+    <AlertPriorityModal
+      alert={editingAlert}
+      saving={savingPriority}
+      error={actionError}
+      onClose={() => { if (!savingPriority) { setEditingAlert(null); setActionError(null); } }}
+      onSubmit={handleSavePriority}
+    />
   </section>;
 }
 
@@ -825,9 +996,8 @@ export function AnomalyHistory({
           <thead>
             <tr><th>Utility</th><th>Detection date</th><th>Actual / Expected</th><th>Deviation</th><th>Severity</th></tr>
           </thead>
-          <tbody>{visible.map(row => {
-            const sevClass = row.severity.toLowerCase();
-            return <tr key={row.id}>
+          <tbody>{visible.map(row => (
+            <tr key={row.id}>
               <th scope="row"><span><Badge utility={row.utility} />{labels[row.utility]}</span></th>
               <td>{date.format(new Date(row.date + 'T00:00:00Z'))}</td>
               <td>
@@ -836,9 +1006,9 @@ export function AnomalyHistory({
                 {row.expectedUsage !== null ? `${format.format(row.expectedUsage)} ${row.unit}` : '—'}
               </td>
               <td>{format.format(row.percentageDeviation)}% ({row.reason})</td>
-              <td><span className={`an-sev-badge sev-${sevClass}`}>{severityLabels[row.severity]}</span></td>
-            </tr>;
-          })}</tbody>
+              <td><AlertPriorityBadge priority={row.severity} showIcon={false} /></td>
+            </tr>
+          ))}</tbody>
         </table>
         <footer>
           <span>{records.length} {records.length === 1 ? 'anomaly' : 'anomalies'}</span>
@@ -1216,7 +1386,7 @@ export default function AnalyticsDashboard({
         onClear={() => { setPeakStart(''); setPeakEnd(''); }}
         invalidRange={peakRangeInvalid}
       />
-      <SmartAlerts result={alerts} userKey={userKey} />
+      <SmartAlerts result={alerts} userKey={userKey} apiBase={apiBase} onRefresh={() => setRefresh(n => n + 1)} />
       <AnomalyHistory result={anomalyHistory} filter={anomalyFilter} onFilter={setAnomalyFilter} />
       <ElectricityHistory
         result={electricityHistory}

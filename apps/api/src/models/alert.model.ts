@@ -5,8 +5,24 @@ export const ALERT_CATEGORIES = [
 ] as const;
 export type AlertCategory = (typeof ALERT_CATEGORIES)[number];
 
-export const ALERT_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH'] as const;
+export const ALERT_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
 export type AlertPriority = (typeof ALERT_PRIORITIES)[number];
+
+export const ALERT_PRIORITY_SOURCES = ['AUTO', 'MANUAL', 'ESCALATION'] as const;
+export type AlertPrioritySource = (typeof ALERT_PRIORITY_SOURCES)[number];
+
+const priorityChangeSchema = new Schema(
+  {
+    fromPriority: { type: String, enum: ALERT_PRIORITIES },
+    toPriority: { type: String, enum: ALERT_PRIORITIES, required: true },
+    reason: { type: String, required: true, trim: true, maxlength: 300 },
+    source: { type: String, enum: ALERT_PRIORITY_SOURCES, required: true },
+    changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    changedAt: { type: Date, default: Date.now, required: true },
+    escalationKey: { type: String, trim: true },
+  },
+  { _id: false }
+);
 
 const alertSchema = new Schema(
   {
@@ -15,6 +31,7 @@ const alertSchema = new Schema(
     message: { type: String, required: true, trim: true },
     category: { type: String, enum: ALERT_CATEGORIES, required: true },
     priority: { type: String, enum: ALERT_PRIORITIES, required: true },
+    priorityHistory: { type: [priorityChangeSchema], default: [] },
     isRead: { type: Boolean, default: false, required: true },
     readAt: { type: Date },
     expiresAt: { type: Date },

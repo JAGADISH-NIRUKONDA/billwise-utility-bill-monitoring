@@ -24,7 +24,26 @@ export type ComparisonItem = {
 };
 export type ComparisonData = { periods: ComparisonPeriod[]; items: ComparisonItem[] };
 export type AlertCategory = 'UPCOMING_BILL' | 'OVERDUE_BILL' | 'HIGH_CONSUMPTION' | 'USAGE_ANOMALY' | 'GENERAL';
-export type AlertSeverity = 'LOW' | 'MEDIUM' | 'HIGH';
+export type AlertSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+export type AlertPrioritySource = 'AUTO' | 'MANUAL' | 'ESCALATION';
+export type AlertPriorityChange = {
+  fromPriority?: AlertSeverity | null;
+  toPriority: AlertSeverity;
+  reason: string;
+  source: AlertPrioritySource;
+  changedAt: string;
+};
+export type AlertEscalationEvent = AlertPriorityChange & {
+  alertId: string;
+  title: string;
+};
+export type AlertPrioritySummary = {
+  total: number;
+  unread: number;
+  byPriority: Record<AlertSeverity, number>;
+};
+export type AlertPriorityFilter = AlertSeverity | 'ALL';
+export type AlertSortMode = 'newest' | 'priority-desc' | 'priority-asc';
 export type SmartAlert = {
   id: string;
   title: string;
@@ -33,8 +52,15 @@ export type SmartAlert = {
   severity: AlertSeverity;
   timestamp: string;
   isRead?: boolean;
+  canUpdatePriority?: boolean;
+  priorityHistory?: AlertPriorityChange[];
 };
-export type AlertsData = { alerts: SmartAlert[]; unreadCount: number | null };
+export type AlertsData = {
+  alerts: SmartAlert[];
+  unreadCount: number | null;
+  summary?: AlertPrioritySummary;
+  history?: AlertEscalationEvent[];
+};
 export type NotificationPreferences = {
   upcomingBills: boolean;
   overdueBills: boolean;
@@ -244,6 +270,7 @@ type RawAlert = {
   priority: AlertSeverity;
   isRead?: boolean;
   createdAt: string;
+  priorityHistory?: AlertPriorityChange[];
 };
 
 type RawAnomalies = {
@@ -258,7 +285,7 @@ type RawAnomalies = {
         actualUsage: number;
         expectedUsage?: number | null;
         percentageDeviation: number;
-        severity: 'low' | 'medium' | 'high';
+        severity: 'low' | 'medium' | 'high' | 'critical';
         reason: 'spike' | 'drop';
       }>;
     }>;
@@ -299,11 +326,53 @@ export async function loadAnomalyHistory(
 
 const alertQty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const alertUtilityNames: Record<Utility, string> = { electricity: 'Electricity', water: 'Water', gas: 'Gas' };
+const priorityRank: Record<AlertSeverity, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
-export async function loadAlerts(base: string, signal: AbortSignal): Promise<AlertsData> {
-  const [storedBody, anomalyBody] = await Promise.all([
-    fetchJson<{ data?: RawAlert[]; unreadCount?: number }>(base, '/api/alerts', signal, true),
+export function summarizeAlertPriorities(alerts: SmartAlert[]): AlertPrioritySummary {
+  const byPriority: Record<AlertSeverity, number> = { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 };
+  let unread = 0;
+  for (const alert of alerts) {
+    if (alert.severity in byPriority) byPriority[alert.severity]++;
+    if (alert.isRead === false) unread++;
+  }
+  return { total: alerts.length, unread, byPriority };
+}
+
+export function sortSmartAlerts(alerts: SmartAlert[], sort: AlertSortMode): SmartAlert[] {
+  if (sort === 'newest') {
+    return [...alerts].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  }
+  const dir = sort === 'priority-asc' ? 1 : -1;
+  return [...alerts].sort((a, b) => {
+    const rankDiff = (priorityRank[a.severity] - priorityRank[b.severity]) * dir;
+    if (rankDiff !== 0) return rankDiff;
+    return Date.parse(b.timestamp) - Date.parse(a.timestamp);
+  });
+}
+
+export async function loadAlerts(
+  base: string,
+  signal: AbortSignal,
+  options?: { priority?: AlertPriorityFilter; sort?: AlertSortMode },
+): Promise<AlertsData> {
+  const priorityFilter = options?.priority && options.priority !== 'ALL' ? options.priority : undefined;
+  const sortMode = options?.sort ?? 'newest';
+  const alertParams = new URLSearchParams();
+  if (priorityFilter) alertParams.set('priority', priorityFilter);
+  if (sortMode === 'priority-desc') {
+    alertParams.set('sortBy', 'priority');
+    alertParams.set('sortOrder', 'desc');
+  } else if (sortMode === 'priority-asc') {
+    alertParams.set('sortBy', 'priority');
+    alertParams.set('sortOrder', 'asc');
+  }
+  const alertQuery = alertParams.toString();
+  const [storedBody, anomalyBody, historyBody] = await Promise.all([
+    fetchJson<{ data?: RawAlert[]; unreadCount?: number; summary?: AlertPrioritySummary }>(
+      base, '/api/alerts' + (alertQuery ? '?' + alertQuery : ''), signal, true,
+    ),
     fetchJson<RawAnomalies>(base, '/api/consumption/analytics/anomalies', signal, true),
+    fetchJson<{ data?: AlertEscalationEvent[] }>(base, '/api/alerts/history', signal, true),
   ]);
 
   const rows = storedBody?.data ?? [];
@@ -315,6 +384,8 @@ export async function loadAlerts(base: string, signal: AbortSignal): Promise<Ale
     severity: row.priority,
     timestamp: row.createdAt,
     isRead: row.isRead,
+    canUpdatePriority: true,
+    priorityHistory: row.priorityHistory ?? [],
   }));
   const unreadCount = storedBody === null
     ? null
@@ -332,16 +403,85 @@ export async function loadAlerts(base: string, signal: AbortSignal): Promise<Ale
       category: 'USAGE_ANOMALY',
       severity: p.severity,
       timestamp: p.date + 'T00:00:00.000Z',
+      canUpdatePriority: false,
     };
   });
 
   const seen = new Set(storedAlerts.map(a => `${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`));
-  const merged = [
-    ...storedAlerts,
-    ...anomalies.filter(a => !seen.has(`${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`)),
-  ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  const unmergedAnomalies = anomalies.filter(a => !seen.has(`${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`));
+  const filteredAnomalies = priorityFilter
+    ? unmergedAnomalies.filter(a => a.severity === priorityFilter)
+    : unmergedAnomalies;
+  const merged = sortSmartAlerts([...storedAlerts, ...filteredAnomalies], sortMode);
 
-  return { alerts: merged, unreadCount };
+  const fallbackSummary = summarizeAlertPriorities(
+    priorityFilter ? [...storedAlerts, ...unmergedAnomalies] : merged,
+  );
+  const summary: AlertPrioritySummary = storedBody?.summary
+    ? {
+        total: storedBody.summary.total + unmergedAnomalies.length,
+        unread: storedBody.summary.unread,
+        byPriority: {
+          LOW: storedBody.summary.byPriority.LOW + unmergedAnomalies.filter(a => a.severity === 'LOW').length,
+          MEDIUM: storedBody.summary.byPriority.MEDIUM + unmergedAnomalies.filter(a => a.severity === 'MEDIUM').length,
+          HIGH: storedBody.summary.byPriority.HIGH + unmergedAnomalies.filter(a => a.severity === 'HIGH').length,
+          CRITICAL: storedBody.summary.byPriority.CRITICAL + unmergedAnomalies.filter(a => a.severity === 'CRITICAL').length,
+        },
+      }
+    : fallbackSummary;
+
+  const derivedHistory: AlertEscalationEvent[] = storedAlerts.flatMap(alert =>
+    (alert.priorityHistory ?? []).map(entry => ({
+      ...entry,
+      alertId: alert.id,
+      title: alert.title,
+    })),
+  ).sort((a, b) => Date.parse(b.changedAt) - Date.parse(a.changedAt));
+
+  return {
+    alerts: merged,
+    unreadCount,
+    summary,
+    history: historyBody?.data ?? derivedHistory,
+  };
+}
+
+export async function updateAlertPriority(
+  base: string,
+  alertId: string,
+  priority: AlertSeverity,
+  reason: string,
+  signal?: AbortSignal,
+): Promise<{ changed: boolean; priority: AlertSeverity }> {
+  const response = await fetch(base.replace(/\/$/, '') + `/api/alerts/${encodeURIComponent(alertId)}/priority`, {
+    method: 'PATCH',
+    credentials: 'include',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ priority, ...(reason ? { reason } : {}) }),
+  });
+  if (response.status === 401) throw new Error('An authenticated BillWise session is required to update alerts.');
+  const body = (await response.json().catch(() => ({}))) as { message?: string; changed?: boolean; data?: { priority?: AlertSeverity } };
+  if (!response.ok) throw new Error(body.message || 'Could not update alert priority.');
+  return { changed: Boolean(body.changed), priority: body.data?.priority ?? priority };
+}
+
+export async function escalateAlerts(
+  base: string,
+  signal?: AbortSignal,
+): Promise<{ checked: number; escalated: number; skipped: number }> {
+  const response = await fetch(base.replace(/\/$/, '') + '/api/alerts/escalate', {
+    method: 'POST',
+    credentials: 'include',
+    signal,
+  });
+  if (response.status === 401) throw new Error('An authenticated BillWise session is required to escalate alerts.');
+  const body = (await response.json().catch(() => ({}))) as {
+    message?: string;
+    data?: { checked: number; escalated: number; skipped: number };
+  };
+  if (!response.ok) throw new Error(body.message || 'Could not evaluate alert escalations.');
+  return body.data ?? { checked: 0, escalated: 0, skipped: 0 };
 }
 
 export function notificationPreferencesKey(userKey?: string) {

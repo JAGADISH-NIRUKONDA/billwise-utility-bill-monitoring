@@ -1,8 +1,8 @@
 import { Bill } from '../models/bill.model.js';
-import type { AlertPriority } from '../models/alert.model.js';
 import { createAlert, isDuplicateAlert } from './alert.service.js';
+import { calculateAutomaticPriority } from './alert-priority.service.js';
 
-const priorities = new Map<number, AlertPriority>([[7, 'LOW'], [3, 'MEDIUM'], [1, 'HIGH']]);
+const milestones = new Set([7, 3, 1]);
 const day = 86400000;
 
 export function billCalendar(timeZone = process.env.TZ || undefined) {
@@ -31,8 +31,8 @@ export async function runUpcomingBillReminders(now = new Date(), timeZone = proc
   for (const bill of bills) {
     const due = calendarDay(bill.dueDate);
     const remaining = (due - today) / day;
-    const priority = priorities.get(remaining);
-    if (!priority) continue;
+    if (!milestones.has(remaining)) continue;
+    const priority = calculateAutomaticPriority({ category: 'UPCOMING_BILL', daysUntilDue: remaining });
     const date = new Date(due).toISOString().slice(0, 10);
     const name = bill.title || bill.billNumber || `${bill.utilityType} bill`;
     try {
@@ -41,6 +41,7 @@ export async function runUpcomingBillReminders(now = new Date(), timeZone = proc
         title: `Upcoming bill: ${name}`,
         message: `${name} (${bill.currency} ${bill.amount}) is due on ${date} in ${remaining} ${remaining === 1 ? 'day' : 'days'}.`,
         reminderKey: `${bill._id}:${date}:${remaining}`,
+        priorityReason: `Upcoming bill due in ${remaining} ${remaining === 1 ? 'day' : 'days'}.`,
       });
       created++;
     } catch (error) {
