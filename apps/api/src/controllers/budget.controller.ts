@@ -624,3 +624,64 @@ export async function updateBudget(req: Request, res: Response): Promise<void> {
     });
   }
 }
+
+export async function deleteBudget(req: Request, res: Response): Promise<void> {
+  try {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!id || !mongoose.isValidObjectId(id)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid budget ID.',
+      });
+      return;
+    }
+
+    const filter: Record<string, unknown> = { _id: id };
+
+    const rawUserId =
+      req.query.user ??
+      req.query.userId ??
+      (req.body as Record<string, unknown> | undefined)?.user ??
+      (req.body as Record<string, unknown> | undefined)?.userId;
+
+    if (rawUserId !== undefined) {
+      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
+        res.status(400).json({
+          success: false,
+          message: 'A valid user ObjectId is required.',
+        });
+        return;
+      }
+      filter.user = new mongoose.Types.ObjectId(rawUserId);
+    }
+
+    const deletedBudget = await Budget.findOneAndDelete(filter).lean();
+    if (!deletedBudget) {
+      res.status(404).json({
+        success: false,
+        message: 'Budget not found.',
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Budget deleted successfully',
+      data: deletedBudget,
+    });
+  } catch (error) {
+    if (error instanceof mongoose.Error.CastError) {
+      res.status(400).json({
+        success: false,
+        message: `Invalid value for field "${error.path}".`,
+      });
+      return;
+    }
+
+    console.error('Error deleting budget:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+}
