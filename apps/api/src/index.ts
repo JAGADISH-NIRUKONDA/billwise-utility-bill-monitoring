@@ -8,6 +8,7 @@ import consumptionRouter from './routes/consumption.routes.js';
 import electricityAccountsRouter from './routes/electricityAccounts.routes.js';
 import waterAccountsRouter from './routes/waterAccounts.routes.js';
 import gasAccountsRouter from './routes/gasAccounts.routes.js';
+import internetAccountsRouter from './routes/internetAccounts.routes.js';
 import utilityAccountsRouter from './routes/utilityAccounts.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
@@ -34,6 +35,7 @@ async function start(): Promise<void> {
     app.use('/api/utility-accounts/electricity', electricityAccountsRouter);
     app.use('/api/utility-accounts/water', waterAccountsRouter);
     app.use('/api/utility-accounts/gas', gasAccountsRouter);
+    app.use('/api/utility-accounts/internet', internetAccountsRouter);
     app.use('/api/utility-accounts', utilityAccountsRouter);
     app.use(notFoundHandler);
     app.use(errorHandler);
