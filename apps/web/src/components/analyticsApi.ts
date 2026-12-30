@@ -23,6 +23,18 @@ export type ComparisonItem = {
   trend: ComparisonTrend | null;
 };
 export type ComparisonData = { periods: ComparisonPeriod[]; items: ComparisonItem[] };
+export type AlertCategory = 'UPCOMING_BILL' | 'OVERDUE_BILL' | 'HIGH_CONSUMPTION' | 'USAGE_ANOMALY' | 'GENERAL';
+export type AlertSeverity = 'LOW' | 'MEDIUM' | 'HIGH';
+export type SmartAlert = {
+  id: string;
+  title: string;
+  description: string;
+  category: AlertCategory;
+  severity: AlertSeverity;
+  timestamp: string;
+  isRead?: boolean;
+};
+export type AlertsData = { alerts: SmartAlert[]; unreadCount: number | null };
 type Change = { percentageChange: number | null; trend: 'increase' | 'decrease' | 'unchanged' | null };
 export type Metric = Change & { unit: string; total: number | null; average: number | null };
 type GasUsage = Change & { currentMonth: number | null; averageDaily: number | null };
@@ -38,13 +50,18 @@ const shortMonth = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-d
 const fullMonth = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const utcDate = (value: string) => new Date(value.length === 7 ? value + '-01T00:00:00Z' : value + 'T00:00:00Z');
 
-async function request<T>(base: string, path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(base.replace(/\/$/, '') + '/api/consumption' + path, {
+async function fetchJson<T>(base: string, fullPath: string, signal: AbortSignal, allowNotFound = false): Promise<T | null> {
+  const response = await fetch(base.replace(/\/$/, '') + fullPath, {
     credentials: 'include', signal, cache: 'no-store',
   });
   if (response.status === 401) throw new Error('An authenticated BillWise session is required to view consumption.');
+  if (allowNotFound && response.status === 404) return null;
   if (!response.ok) throw new Error('Consumption data is unavailable. Please try again.');
   return response.json();
+}
+
+async function request<T>(base: string, path: string, signal: AbortSignal): Promise<T> {
+  return (await fetchJson<T>(base, '/api/consumption' + path, signal)) as T;
 }
 
 export async function loadSummary(base: string, utility: Utility, signal: AbortSignal): Promise<Metric[]> {
@@ -154,6 +171,82 @@ export async function loadComparison(base: string, signal: AbortSignal): Promise
     };
   });
   return { periods: data.periods, items };
+}
+
+type RawAlert = {
+  _id: string;
+  title: string;
+  message: string;
+  category: AlertCategory;
+  priority: AlertSeverity;
+  isRead?: boolean;
+  createdAt: string;
+};
+
+type RawAnomalies = {
+  data: {
+    series: Array<{
+      utility: Utility;
+      unit: string;
+      points: Array<{
+        date: string;
+        actualUsage: number;
+        expectedUsage: number;
+        percentageDeviation: number;
+        severity: 'low' | 'medium' | 'high';
+        reason: 'spike' | 'drop';
+      }>;
+    }>;
+  };
+};
+
+const alertQty = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
+const alertUtilityNames: Record<Utility, string> = { electricity: 'Electricity', water: 'Water', gas: 'Gas' };
+
+export async function loadAlerts(base: string, signal: AbortSignal): Promise<AlertsData> {
+  const [storedBody, anomalyBody] = await Promise.all([
+    fetchJson<{ data?: RawAlert[]; unreadCount?: number }>(base, '/api/alerts', signal, true),
+    fetchJson<RawAnomalies>(base, '/api/consumption/analytics/anomalies', signal, true),
+  ]);
+
+  const rows = storedBody?.data ?? [];
+  const storedAlerts: SmartAlert[] = rows.map(row => ({
+    id: row._id,
+    title: row.title,
+    description: row.message,
+    category: row.category,
+    severity: row.priority,
+    timestamp: row.createdAt,
+    isRead: row.isRead,
+  }));
+  const unreadCount = storedBody === null
+    ? null
+    : typeof storedBody.unreadCount === 'number'
+      ? storedBody.unreadCount
+      : rows.filter(row => row.isRead === false).length;
+
+  const anomalies: SmartAlert[] = [];
+  for (const s of anomalyBody?.data?.series ?? []) {
+    const name = alertUtilityNames[s.utility] ?? s.utility;
+    for (const p of s.points ?? []) {
+      anomalies.push({
+        id: `anomaly:${s.utility}:${s.unit}:${p.date}`,
+        title: `${name} consumption ${p.reason}`,
+        description: `${alertQty.format(p.actualUsage)} ${s.unit} recorded vs ${alertQty.format(p.expectedUsage)} ${s.unit} expected (${alertQty.format(p.percentageDeviation)}% ${p.reason === 'spike' ? 'above' : 'below'} 7-day average).`,
+        category: 'USAGE_ANOMALY',
+        severity: p.severity.toUpperCase() as AlertSeverity,
+        timestamp: p.date + 'T00:00:00.000Z',
+      });
+    }
+  }
+
+  const seen = new Set(storedAlerts.map(a => `${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`));
+  const merged = [
+    ...storedAlerts,
+    ...anomalies.filter(a => !seen.has(`${a.category}:${a.title}:${a.timestamp.slice(0, 10)}`)),
+  ].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+
+  return { alerts: merged, unreadCount };
 }
 
 export function loadRecords(base: string, filter: Filter, search: string, page: number, signal: AbortSignal) {

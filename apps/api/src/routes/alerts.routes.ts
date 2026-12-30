@@ -2,13 +2,35 @@ import { Router, type Request } from 'express';
 import mongoose from 'mongoose';
 import { AppError } from '../middleware/errorHandler.js';
 import { validateBody } from '../middleware/validateRequest.js';
-import { ALERT_CATEGORIES, ALERT_PRIORITIES } from '../models/alert.model.js';
+import { ALERT_CATEGORIES, ALERT_PRIORITIES, Alert } from '../models/alert.model.js';
 import { createAlert, isDuplicateAlert } from '../services/alert.service.js';
 import { Bill } from '../models/bill.model.js';
 import { Consumption } from '../models/consumption.js';
 
 const router = Router();
 type AuthRequest = Request & { user?: { id?: string } };
+
+router.get('/', async (req: AuthRequest, res, next) => {
+  try {
+    const userId = req.user?.id;
+    if (!mongoose.isObjectIdOrHexString(userId)) {
+      throw new AppError('Authentication required.', 401);
+    }
+    const now = new Date();
+    const filter = {
+      userId,
+      supersededAt: null,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    };
+    const [data, unreadCount] = await Promise.all([
+      Alert.find(filter).sort({ createdAt: -1, _id: -1 }).limit(20).lean(),
+      Alert.countDocuments({ ...filter, isRead: false }),
+    ]);
+    res.json({ success: true, data, unreadCount });
+  } catch (error) {
+    next(error);
+  }
+});
 
 function futureTimestamp(value: unknown) {
   if (value === undefined) return undefined;
