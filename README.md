@@ -89,3 +89,9 @@ npm run build
 - `GET /api/carbon/factors`, `POST /api/carbon/factors`, `DELETE /api/carbon/factors/:id` — Configurable emission factors with source, region, unit, and effective date.
 - `GET /api/carbon/goals`, `POST /api/carbon/goals`, `PATCH /api/carbon/goals/:id`, `DELETE /api/carbon/goals/:id` — Authenticated sustainability goal creation, editing, and tracking.
 - `POST /api/carbon/alerts/sync` — Generates deduplicated threshold alerts and notifications when calculated carbon emissions exceed goal limits.
+
+## Smart Meter Management
+
+- `GET /api/meters`, `POST /api/meters`, `GET /api/meters/:id`, `PATCH /api/meters/:id`, `POST /api/meters/:id/archive` — Authenticated meter registration (generating unique internal IDs), editing, listing with search/utility/status/sort/pagination, and archival.
+- `POST /api/meters/:id/readings`, `GET /api/meters/readings`, `GET /api/meters/readings/export` — Manual meter reading submission supporting counter resets and meter replacements, consecutive consumption delta computation, duplicate prevention, cross-module `Consumption` syncing, abnormal usage Smart Alerts, and formula-safe CSV export.
+- `POST /api/meters/:id/maintenance`, `PATCH /api/meters/:id/maintenance/:logId/complete`, `GET /api/meters/summary` — Maintenance scheduling with `Reminder` and notification integration, service completion logging, meter health monitoring, and meter-wise consumption analytics.
