@@ -89,6 +89,7 @@ export default function BudgetDashboard() {
   const [search, setSearch] = useState('');
   const [periodFilter, setPeriodFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [sortOption, setSortOption] = useState<'default' | 'name-asc' | 'amount-asc' | 'amount-desc'>('default');
   const [page, setPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -149,6 +150,19 @@ export default function BudgetDashboard() {
       cancelled = true;
     };
   }, [page, search, periodFilter, statusFilter, refreshTick]);
+
+  const sortedBudgets = useMemo(() => {
+    if (sortOption === 'default') return budgets;
+    const copy = [...budgets];
+    if (sortOption === 'name-asc') {
+      copy.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sortOption === 'amount-asc') {
+      copy.sort((a, b) => a.amount - b.amount);
+    } else if (sortOption === 'amount-desc') {
+      copy.sort((a, b) => b.amount - a.amount);
+    }
+    return copy;
+  }, [budgets, sortOption]);
 
   const summary = useMemo(() => {
     let totalAllocated = 0;
@@ -341,7 +355,7 @@ export default function BudgetDashboard() {
         </section>
 
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
             <div className="relative">
               <input
                 type="text"
@@ -395,12 +409,28 @@ export default function BudgetDashboard() {
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
             </select>
+            <select
+              value={sortOption}
+              onChange={(e) =>
+                setSortOption(
+                  e.target.value as 'default' | 'name-asc' | 'amount-asc' | 'amount-desc',
+                )
+              }
+              aria-label="Sort budgets"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="default">Default Order</option>
+              <option value="name-asc">Name (A–Z)</option>
+              <option value="amount-asc">Amount (Low to High)</option>
+              <option value="amount-desc">Amount (High to Low)</option>
+            </select>
             <button
               type="button"
               onClick={() => {
                 setSearch('');
                 setPeriodFilter('');
                 setStatusFilter('');
+                setSortOption('default');
                 setPage(1);
               }}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800"
@@ -424,7 +454,7 @@ export default function BudgetDashboard() {
           </div>
         ) : (
           <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {budgets.map((budget) => {
+            {sortedBudgets.map((budget) => {
               const util = utilizationMap[budget._id];
               const spent = util?.totalSpent ?? 0;
               const pct = util?.utilizationPercentage ?? 0;
