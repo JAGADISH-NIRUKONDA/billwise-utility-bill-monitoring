@@ -1,68 +1,54 @@
 # BillWise – Smart Utility Bill Monitoring Platform
 
-A monorepo for the BillWise platform, built with React, TypeScript, Tailwind CSS, Node.js, Express, and MongoDB/Mongoose.
+A full-stack MERN + TypeScript monorepo for monitoring utility accounts, bills, consumption analytics, budgets, and payments with role-based access control.
 
-## Project Structure
+## Features
 
-```text
-.
-├── apps/
-│   ├── api/          # Node.js + Express + TypeScript + Mongoose backend
-│   └── web/          # React + TypeScript + Vite + Tailwind CSS frontend
-├── package.json      # Root workspace & scripts
-└── README.md
-```
+- **Public Website:** Landing page, Sign In, and Registration (`apps/web/src/components/LandingPage.tsx`, `LoginPage.tsx`, `RegisterPage.tsx`).
+- **Role-Based Dashboards:** Dedicated workspaces for `super_admin`, `utility_manager`, `analytics_manager`, and `finance_manager`.
+- **Atomic Bill Settlement & Payment History:** Conditional bill claim + persisted `Payment` records (`apps/api/src/services/billSettlement.service.ts`).
+- **Audit Logs & Global Settings:** MongoDB-persisted administrative audit trail and application settings.
+
+## Technology Stack
+
+- **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS v4, Vitest + React Testing Library
+- **Backend:** Node.js, Express 4, TypeScript, Mongoose 9, `bcryptjs`, `jsonwebtoken`
+- **Database:** MongoDB / MongoDB Atlas
 
 ## Prerequisites
 
 - Node.js >= 20
 - npm >= 10
-- MongoDB (local instance or MongoDB Atlas URI)
+- MongoDB (local or MongoDB Atlas)
 
-## Setup
+## Installation & Environment Setup
 
-1. **Install dependencies** from the repository root:
-
-   ```bash
+1. Install dependencies from the repository root:
+   ```powershell
    npm install
    ```
-
-2. **Configure environment variables**:
-
-   Copy the example files and update values as needed:
-
-   ```bash
-   cp apps/api/.env.example apps/api/.env
-   cp apps/web/.env.example apps/web/.env
+2. Copy environment examples:
+   - `apps/api/.env.example` → `apps/api/.env` (`PORT`, `MONGODB_URI`, `CORS_ORIGIN`, `JWT_SECRET` min 16 chars)
+   - `apps/web/.env.example` → `apps/web/.env` (`VITE_API_BASE_URL`)
+3. Seed development demo accounts (non-production only):
+   ```powershell
+   npm --workspace=apps/api run seed:demo
    ```
 
-## Running the Applications
+## Running the Application
 
-Frontend and backend can run independently:
+- **Backend API (`http://localhost:4000`):** `npm run dev:api`
+- **Frontend Web (`http://localhost:5173`):** `npm run dev:web`
 
-### Backend (`apps/api`)
+## Testing & Build
 
-```bash
-npm run dev:api
-```
-
-- Runs on `http://localhost:4000` by default.
-- Health check endpoint: `GET /api/health`
-
-### Frontend (`apps/web`)
-
-```bash
-npm run dev:web
-```
-
-- Runs on `http://localhost:5173` by default.
-
-## Build & Type-Check
-
-```bash
-# Type-check both apps
+```powershell
+npm --workspace=apps/api test
+npm --workspace=apps/web test
 npm run typecheck
-
-# Build both apps
 npm run build
 ```
+
+## Troubleshooting
+
+- **Missing env vars on startup:** Ensure `apps/api/.env` contains valid `MONGODB_URI` and `JWT_SECRET` (at least 16 characters) and run commands via `npm --workspace=apps/api ...`.
