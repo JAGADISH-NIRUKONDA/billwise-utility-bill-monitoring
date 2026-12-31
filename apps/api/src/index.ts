@@ -5,6 +5,7 @@ import { connectDatabase } from './config/db.js';
 import { validateEnv } from './config/env.js';
 import budgetRoutes from './routes/budget.routes.js';
 import consumptionRouter from './routes/consumption.routes.js';
+import tariffsRouter from './routes/tariffs.routes.js';
 import alertsRouter from './routes/alerts.routes.js';
 import notificationsRouter from './routes/notifications.routes.js';
 import remindersRouter from './routes/reminders.routes.js';
@@ -20,6 +21,7 @@ import internetAccountsRouter from './routes/internetAccounts.routes.js';
 import utilityAccountsRouter from './routes/utilityAccounts.routes.js';
 import billsRouter from './routes/bills.routes.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { requireActiveUser } from './middleware/activeUser.js';
 
 const app = express();
 app.use(express.json());
@@ -43,8 +45,9 @@ async function start(): Promise<void> {
     app.use('/api/expenses', expenseSummaryRouter);
     app.use('/api/payments', paymentRouter);
     app.use('/api/consumption', consumptionRouter);
+    app.use('/api/tariffs', tariffsRouter);
     app.use('/api/alerts', alertsRouter);
-    app.use('/api/notifications', notificationsRouter);
+    app.use('/api/notifications', requireActiveUser, notificationsRouter);
     app.use('/api/reminders', remindersRouter);
     app.use('/api/analytics', analyticsIntegrationRouter);
     app.use('/api/carbon', carbonRouter);

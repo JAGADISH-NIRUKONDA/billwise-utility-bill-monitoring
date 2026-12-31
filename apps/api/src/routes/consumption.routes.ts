@@ -169,7 +169,7 @@ function windowAverage(totals: Map<number, number>, end: number, size: 7 | 30) {
   return sum === null ? null : round(sum / size);
 }
 
-function forecastSeries({ utility, unit, totals }: AnalyticsGroup, today: Date) {
+export function forecastSeries({ utility, unit, totals }: AnalyticsGroup, today: Date) {
   const day = 86400000;
   const weekdays = Array.from({ length: 7 }, () => ({ sum: 0, count: 0 }));
   let sum = 0;

@@ -1,4 +1,5 @@
 import type { AlertSeverity } from './analyticsApi';
+import { authHeaders } from '../services/api';
 
 export type NotificationCategory =
   | 'BILL_REMINDER'
@@ -56,6 +57,7 @@ async function requestNotificationApi<T>(
     cache: 'no-store',
     ...init,
     headers: {
+      ...authHeaders(),
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       ...(init.headers ?? {}),
     },
