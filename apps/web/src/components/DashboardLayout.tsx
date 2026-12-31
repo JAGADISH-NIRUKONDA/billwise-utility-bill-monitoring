@@ -7,6 +7,9 @@ import { ReminderManagement } from './ReminderManagement';
 import { UtilityBudgetOptimizationDashboard } from './UtilityBudgetOptimizationDashboard';
 import { CarbonSustainabilityDashboard } from './CarbonSustainabilityDashboard';
 import { SmartMeterDashboard } from './SmartMeterDashboard';
+import { TariffDashboard } from './tariffs/TariffDashboard';
+import { setSession } from '../services/api';
+import './tariffs/tariff.css';
 import '@fontsource-variable/inter';
 import './analytics.css';
 import './advancedAnalytics.css';
@@ -23,6 +26,7 @@ const NAV_ITEMS = [
   'Budgets',
   'Carbon & Sustainability',
   'Smart Meters',
+  'Tariff Optimization',
   'Notifications',
   'Reminders',
   'User Management',
@@ -42,6 +46,8 @@ interface DashboardLayoutProps {
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000';
 
 export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayoutProps) {
+  const [notificationVersion, refreshNotifications] = useState(0);
+  useEffect(() => () => setSession(null), []);
   const [activeNav, setActiveNav] = useState<NavItem>('Overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -174,6 +180,7 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
               className="hidden sm:block w-48 md:w-64 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             <NotificationBell
+              key={notificationVersion}
               apiBase={import.meta.env.DEV ? '' : API_BASE_URL}
               onOpenCenter={() => setActiveNav('Notifications')}
             />
@@ -204,6 +211,9 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
             <UtilityBudgetOptimizationDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Carbon & Sustainability' ? (
             <CarbonSustainabilityDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Tariff Optimization' ? (
+            <TariffDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} email={adminEmail}
+              onNotificationsChanged={() => refreshNotifications(v => v + 1)} />
           ) : activeNav === 'Smart Meters' ? (
             <SmartMeterDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'Notifications' ? (

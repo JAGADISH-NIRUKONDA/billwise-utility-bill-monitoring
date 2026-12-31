@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 5173,
     proxy: {
+      '/api/tariffs': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/consumption': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/alerts': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
       '/api/notifications': loadEnv(mode, '.', 'VITE_').VITE_API_BASE_URL || 'http://localhost:4000',
