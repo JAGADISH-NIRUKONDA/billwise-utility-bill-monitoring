@@ -1,0 +1,233 @@
+.cs-wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.cs-panel {
+  border-radius: 18px;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+  box-shadow: 0 8px 24px rgba(2, 8, 23, 0.35);
+  overflow: hidden;
+}
+.cs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px;
+  border-bottom: 1px solid #1e293b;
+}
+.cs-head h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.cs-sub {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-top: 3px;
+}
+.cs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cs-input,
+.cs-select {
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #020617;
+  color: #e2e8f0;
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.cs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cs-btn:hover:not(:disabled) {
+  background: #334155;
+}
+.cs-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.cs-btn-primary {
+  background: #059669;
+  border-color: #10b981;
+  color: #ffffff;
+}
+.cs-btn-primary:hover:not(:disabled) {
+  background: #047857;
+}
+.cs-body {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.cs-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.cs-kpi-card,
+.cs-section-card,
+.cs-chart-card {
+  border-radius: 14px;
+  border: 1px solid #1e293b;
+  background: #020617;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cs-kpi-card span {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.cs-kpi-card strong {
+  font-size: 20px;
+  color: #f8fafc;
+}
+.cs-kpi-card small {
+  font-size: 12px;
+  color: #64748b;
+}
+.cs-charts-grid,
+.cs-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.cs-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.cs-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.cs-chart-head h4 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+.cs-chart-head span {
+  font-size: 12px;
+  color: #94a3b8;
+}
+.cs-svg {
+  width: 100%;
+  height: 150px;
+}
+.cs-bars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cs-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cs-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.cs-cap {
+  text-transform: capitalize;
+  font-weight: 600;
+}
+.cs-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #1e293b;
+  overflow: hidden;
+}
+.cs-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.cs-chart-empty {
+  border-radius: 14px;
+  border: 1px dashed #334155;
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: #94a3b8;
+}
+.cs-banner-ok {
+  border-radius: 12px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+  color: #a7f3d0;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.cs-banner-err {
+  border-radius: 12px;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.1);
+  color: #fecdd3;
+  padding: 12px 16px;
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.cs-table-wrap {
+  overflow-x: auto;
+}
+.cs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+.cs-table th,
+.cs-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #1e293b;
+  text-align: left;
+  white-space: nowrap;
+}
+.cs-table th {
+  font-size: 12px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+.cs-skel {
+  height: 88px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #0f172a 25%, #1e293b 50%, #0f172a 75%);
+  background-size: 200% 100%;
+}
+@media (max-width: 1024px) {
+  .cs-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cs-charts-grid, .cs-grid-3, .cs-grid-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .cs-kpi-grid { grid-template-columns: 1fr; }
+  .cs-head, .cs-body { padding: 14px 16px; }
+}

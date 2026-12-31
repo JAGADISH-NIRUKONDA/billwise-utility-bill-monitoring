@@ -1,12 +1,33 @@
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import mongoose from 'mongoose';
+import { AppError } from '../middleware/errorHandler.js';
 import {
   BUDGET_PERIODS,
   Budget,
   type BudgetPeriod,
   type IUtilityAllocation,
 } from '../models/budget.model.js';
-import { calculateBudgetUtilization } from '../services/budget-utilization.service.js';
+import {
+  getBudgetOptimizationDashboard,
+  getBudgetUtilizationWithSpending,
+  normalizeUtilityFilter,
+  parseMonthKey,
+  syncBudgetThresholdAlerts,
+} from '../services/budget-optimization.service.js';
+
+type AuthRequest = Request & { user?: { id?: string } };
+
+function resolveAuthenticatedUser(req: Request, res: Response): mongoose.Types.ObjectId | null {
+  const userId = (req as AuthRequest).user?.id;
+  if (typeof userId !== 'string' || !mongoose.isValidObjectId(userId)) {
+    res.status(401).json({
+      success: false,
+      message: 'Authentication required.',
+    });
+    return null;
+  }
+  return new mongoose.Types.ObjectId(userId);
+}
 
 interface CreateBudgetBody {
   user?: unknown;
@@ -16,6 +37,7 @@ interface CreateBudgetBody {
   amount?: unknown;
   currency?: unknown;
   period?: unknown;
+  month?: unknown;
   startDate?: unknown;
   endDate?: unknown;
   allocations?: unknown;
@@ -39,13 +61,11 @@ function escapeRegex(value: string): string {
 
 export async function createBudget(req: Request, res: Response): Promise<void> {
   try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
     const body = (req.body ?? {}) as CreateBudgetBody;
     const errors: string[] = [];
-
-    const rawUserId = body.user ?? body.userId;
-    if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
-      errors.push('A valid user ObjectId is required.');
-    }
 
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) {
@@ -83,17 +103,25 @@ export async function createBudget(req: Request, res: Response): Promise<void> {
       }
     }
 
-    const period = typeof body.period === 'string' ? body.period.trim().toLowerCase() : '';
+    const period = typeof body.period === 'string' ? body.period.trim().toLowerCase() : 'monthly';
     if (!BUDGET_PERIODS.includes(period as BudgetPeriod)) {
       errors.push(`Budget period must be one of: ${BUDGET_PERIODS.join(', ')}.`);
     }
 
-    const startDate = parseDate(body.startDate);
+    let startDate = parseDate(body.startDate);
+    let endDate = parseDate(body.endDate);
+    if (body.month !== undefined && !startDate && !endDate) {
+      try {
+        const win = parseMonthKey(body.month);
+        startDate = win.start;
+        endDate = new Date(win.end.getTime() - 1);
+      } catch (err) {
+        errors.push(err instanceof AppError ? err.message : 'Month must be in YYYY-MM format.');
+      }
+    }
     if (!startDate) {
       errors.push('A valid startDate is required.');
     }
-
-    const endDate = parseDate(body.endDate);
     if (!endDate) {
       errors.push('A valid endDate is required.');
     }
@@ -182,7 +210,7 @@ export async function createBudget(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const userId = new mongoose.Types.ObjectId(rawUserId as string);
+    const userId = ownerId;
 
     const existingBudget = await Budget.findOne({
       user: userId,
@@ -251,15 +279,30 @@ type SortableField = (typeof SORTABLE_FIELDS)[number];
 
 export async function listBudgets(req: Request, res: Response): Promise<void> {
   try {
-    const errors: string[] = [];
-    const filter: Record<string, unknown> = {};
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
 
-    const rawUserId = req.query.user ?? req.query.userId;
-    if (rawUserId !== undefined) {
-      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
-        errors.push('user query parameter must be a valid ObjectId.');
-      } else {
-        filter.user = new mongoose.Types.ObjectId(rawUserId);
+    const errors: string[] = [];
+    const filter: Record<string, unknown> = { user: ownerId };
+
+    if (req.query.month !== undefined && req.query.month !== '') {
+      try {
+        const win = parseMonthKey(req.query.month);
+        filter.startDate = { $lt: win.end };
+        filter.endDate = { $gt: win.start };
+      } catch (err) {
+        errors.push(err instanceof AppError ? err.message : 'Invalid month parameter.');
+      }
+    }
+
+    if (req.query.utility !== undefined && req.query.utility !== '') {
+      try {
+        const utility = normalizeUtilityFilter(req.query.utility);
+        if (utility !== 'all') {
+          filter['allocations.utilityType'] = utility;
+        }
+      } catch (err) {
+        errors.push(err instanceof AppError ? err.message : 'Invalid utility parameter.');
       }
     }
 
@@ -396,6 +439,9 @@ export async function listBudgets(req: Request, res: Response): Promise<void> {
 
 export async function updateBudget(req: Request, res: Response): Promise<void> {
   try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
     const id = typeof req.params.id === 'string' ? req.params.id : '';
     if (!id || !mongoose.isValidObjectId(id)) {
       res.status(400).json({
@@ -406,19 +452,7 @@ export async function updateBudget(req: Request, res: Response): Promise<void> {
     }
 
     const body = (req.body ?? {}) as CreateBudgetBody;
-    const filter: Record<string, unknown> = { _id: id };
-
-    const rawUserId = body.user ?? body.userId ?? req.query.user ?? req.query.userId;
-    if (rawUserId !== undefined) {
-      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
-        res.status(400).json({
-          success: false,
-          message: 'A valid user ObjectId is required.',
-        });
-        return;
-      }
-      filter.user = new mongoose.Types.ObjectId(rawUserId);
-    }
+    const filter: Record<string, unknown> = { _id: id, user: ownerId };
 
     const existingBudget = await Budget.findOne(filter);
     if (!existingBudget) {
@@ -628,6 +662,9 @@ export async function updateBudget(req: Request, res: Response): Promise<void> {
 
 export async function deleteBudget(req: Request, res: Response): Promise<void> {
   try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
     const id = typeof req.params.id === 'string' ? req.params.id : '';
     if (!id || !mongoose.isValidObjectId(id)) {
       res.status(400).json({
@@ -637,24 +674,7 @@ export async function deleteBudget(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const filter: Record<string, unknown> = { _id: id };
-
-    const rawUserId =
-      req.query.user ??
-      req.query.userId ??
-      (req.body as Record<string, unknown> | undefined)?.user ??
-      (req.body as Record<string, unknown> | undefined)?.userId;
-
-    if (rawUserId !== undefined) {
-      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
-        res.status(400).json({
-          success: false,
-          message: 'A valid user ObjectId is required.',
-        });
-        return;
-      }
-      filter.user = new mongoose.Types.ObjectId(rawUserId);
-    }
+    const filter: Record<string, unknown> = { _id: id, user: ownerId };
 
     const deletedBudget = await Budget.findOneAndDelete(filter).lean();
     if (!deletedBudget) {
@@ -689,6 +709,9 @@ export async function deleteBudget(req: Request, res: Response): Promise<void> {
 
 export async function getBudgetUtilization(req: Request, res: Response): Promise<void> {
   try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
     const id = typeof req.params.id === 'string' ? req.params.id : '';
     if (!id || !mongoose.isValidObjectId(id)) {
       res.status(400).json({
@@ -698,19 +721,7 @@ export async function getBudgetUtilization(req: Request, res: Response): Promise
       return;
     }
 
-    const filter: Record<string, unknown> = { _id: id };
-
-    const rawUserId = req.query.user ?? req.query.userId;
-    if (rawUserId !== undefined) {
-      if (typeof rawUserId !== 'string' || !mongoose.isValidObjectId(rawUserId)) {
-        res.status(400).json({
-          success: false,
-          message: 'A valid user ObjectId is required.',
-        });
-        return;
-      }
-      filter.user = new mongoose.Types.ObjectId(rawUserId);
-    }
+    const filter: Record<string, unknown> = { _id: id, user: ownerId };
 
     const budget = await Budget.findOne(filter).lean();
     if (!budget) {
@@ -721,7 +732,7 @@ export async function getBudgetUtilization(req: Request, res: Response): Promise
       return;
     }
 
-    const utilization = calculateBudgetUtilization(budget);
+    const utilization = await getBudgetUtilizationWithSpending(budget);
 
     res.status(200).json({
       success: true,
@@ -742,5 +753,56 @@ export async function getBudgetUtilization(req: Request, res: Response): Promise
       success: false,
       message: 'Internal server error',
     });
+  }
+}
+
+export async function getBudgetDashboard(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const utility = typeof req.query.utility === 'string' ? req.query.utility : undefined;
+    const data = await getBudgetOptimizationDashboard(ownerId.toString(), { month, utility });
+
+    res.status(200).json({
+      success: true,
+      message: 'Budget optimization dashboard retrieved successfully',
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function syncBudgetAlertsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const ownerId = resolveAuthenticatedUser(req, res);
+    if (!ownerId) return;
+
+    const body = (req.body ?? {}) as { month?: unknown };
+    const month = typeof body.month === 'string'
+      ? body.month
+      : typeof req.query.month === 'string'
+        ? req.query.month
+        : undefined;
+
+    const data = await syncBudgetThresholdAlerts(ownerId.toString(), { month });
+
+    res.status(200).json({
+      success: true,
+      message: 'Budget threshold alerts synchronized successfully',
+      data,
+    });
+  } catch (error) {
+    next(error);
   }
 }

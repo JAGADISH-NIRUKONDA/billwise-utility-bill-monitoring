@@ -1,6 +1,6 @@
 import type { BudgetUtilizationSummary } from './budget-utilization.service.js';
 
-export type BudgetWarningLevel = 'approaching_limit' | 'nearly_exhausted' | 'exceeded';
+export type BudgetWarningLevel = 'halfway_used' | 'approaching_limit' | 'nearly_exhausted' | 'exceeded';
 
 export interface BudgetWarningThreshold {
   threshold: number;
@@ -25,19 +25,24 @@ export interface BudgetWarning {
 
 export const DEFAULT_WARNING_THRESHOLDS: readonly BudgetWarningThreshold[] = [
   {
+    threshold: 50,
+    level: 'halfway_used',
+    message: '50% of budget utilized.',
+  },
+  {
     threshold: 75,
     level: 'approaching_limit',
-    message: 'Approaching budget limit.',
+    message: 'Approaching budget limit (75%).',
   },
   {
     threshold: 90,
     level: 'nearly_exhausted',
-    message: 'Budget nearly exhausted.',
+    message: 'Budget nearly exhausted (90%).',
   },
   {
     threshold: 100,
     level: 'exceeded',
-    message: 'Budget exceeded.',
+    message: 'Budget exceeded (100%+).',
   },
 ] as const;
 

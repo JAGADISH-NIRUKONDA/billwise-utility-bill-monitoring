@@ -1,12 +1,30 @@
 import { useEffect, useState } from 'react';
 import OverviewSection, { type HealthStatus } from './OverviewSection';
 import AnalyticsDashboard from './AnalyticsDashboard';
+import { NotificationBell } from './NotificationBell';
+import { NotificationCenter } from './NotificationCenter';
+import { ReminderManagement } from './ReminderManagement';
+import { UtilityBudgetOptimizationDashboard } from './UtilityBudgetOptimizationDashboard';
+import { CarbonSustainabilityDashboard } from './CarbonSustainabilityDashboard';
+import { SmartMeterDashboard } from './SmartMeterDashboard';
 import '@fontsource-variable/inter';
 import './analytics.css';
+import './advancedAnalytics.css';
+import './budgetOptimization.css';
+import './carbonSustainability.css';
+import './smartMeters.css';
+import './smartInsights.css';
+import './notifications.css';
+import './reminders.css';
 
 const NAV_ITEMS = [
   'Overview',
   'Analytics',
+  'Budgets',
+  'Carbon & Sustainability',
+  'Smart Meters',
+  'Notifications',
+  'Reminders',
   'User Management',
   'Role & Permissions',
   'Audit Logs',
@@ -155,17 +173,10 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
               aria-label={activeNav === 'Analytics' ? 'Search record notes' : 'Quick search'}
               className="hidden sm:block w-48 md:w-64 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
-            <button
-              type="button"
-              aria-label="Notifications"
-              className="relative rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:text-white hover:border-slate-700 transition"
-            >
-              <span className="sr-only">Notifications</span>
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6 6 0 10-12 0v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
-              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-teal-400" />
-            </button>
+            <NotificationBell
+              apiBase={import.meta.env.DEV ? '' : API_BASE_URL}
+              onOpenCenter={() => setActiveNav('Notifications')}
+            />
             <div className="flex items-center gap-2.5 pl-2 border-l border-slate-800">
               <div className="h-8 w-8 rounded-full bg-blue-600/30 text-blue-300 flex items-center justify-center text-xs font-bold ring-1 ring-blue-500/40">
                 SA
@@ -183,7 +194,22 @@ export default function DashboardLayout({ adminEmail, onLogout }: DashboardLayou
           {activeNav === 'Overview' ? (
             <OverviewSection health={health} />
           ) : activeNav === 'Analytics' ? (
-            <AnalyticsDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} search={searchQuery} userKey={adminEmail} />
+            <AnalyticsDashboard
+              apiBase={import.meta.env.DEV ? '' : API_BASE_URL}
+              search={searchQuery}
+              userKey={adminEmail}
+              onNavigateTab={setActiveNav}
+            />
+          ) : activeNav === 'Budgets' ? (
+            <UtilityBudgetOptimizationDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Carbon & Sustainability' ? (
+            <CarbonSustainabilityDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Smart Meters' ? (
+            <SmartMeterDashboard apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Notifications' ? (
+            <NotificationCenter apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
+          ) : activeNav === 'Reminders' ? (
+            <ReminderManagement apiBase={import.meta.env.DEV ? '' : API_BASE_URL} />
           ) : activeNav === 'System Monitoring' ? (
             <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 space-y-4">
               <h2 className="text-lg font-semibold text-white">System Monitoring</h2>
